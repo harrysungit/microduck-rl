@@ -19,6 +19,13 @@
   0.7 legs) over a 7.0–8.4 V battery. sim2sim's robotd levels (`L0-robotd`,
   `L3-robotd*`) run the same arithmetic, and every sit-stand report gives each
   transition's net turn.
+- `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd`: stage 1 of the
+  official two-stage sit-stand recipe, with robotd's chain. It is the Robotd
+  task without the seated fall-back hardening that Pollen added for stage 2
+  (the `neck_strain_leaned` reward, the `seated_head_jerk` and `seated_tip`
+  events and their curricula), as in Pollen's stage-1 config (c832147). It
+  shares the Robotd task's experiment, so stage 2 resumes from its last
+  checkpoint.
 - `scripts/sitstand_gate.py`: the sit-stand gate, on the training's physics
   with robotd's chain. Each posture command is an attempt; a fall or a
   broken scene stays in the denominator. The head must not hit the ground

@@ -1,6 +1,7 @@
 """HD-1910 servo variant: parameters, mass model and task registration (CPU)."""
 
 import hashlib
+import re
 from dataclasses import fields
 
 import numpy as np
@@ -32,7 +33,7 @@ from mjlab_microduck.robot.microduck_constants import (
     get_walk_backlash_spec,
     get_walk_spec,
 )
-from microduck_rl.tasks import HD1910_SKILL_TASKS, HD1910_TASKS
+from microduck_rl.tasks import HD1910_SKILL_TASKS, HD1910_TASKS, _without_seated_fallback_hardening
 
 TASK_IDS = [task_id for task_id, _, _ in HD1910_TASKS]
 
@@ -152,6 +153,48 @@ def test_robotd_sitstand_changes_only_the_target_chain_and_the_battery(play):
     assert load_rl_cfg(ROBOTD_SITSTAND).experiment_name == "microduck_sitstand_robotd_hd1910"
 
 
+STAGE1_SITSTAND = "Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd"
+# What Pollen's 77ffadf added to the sit-stand config of c832147, stage 1 of the official recipe.
+HARDENING = {"rewards": ["neck_strain_leaned"], "events": ["seated_head_jerk", "seated_tip"],
+             "curriculum": ["seated_head_jerk_prob", "seated_tip_range"]}
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_sitstand_stage1_is_the_robotd_task_without_the_seated_fallback_hardening(play):
+    assert STAGE1_SITSTAND in list_tasks()
+    stage1, stage2 = load_env_cfg(STAGE1_SITSTAND, play=play), load_env_cfg(ROBOTD_SITSTAND, play=play)
+    for f in fields(stage2):
+        one, two = getattr(stage1, f.name), getattr(stage2, f.name)
+        if f.name not in HARDENING:
+            # the terrain's default spec_fn is a new lambda in every env cfg: mask addresses
+            assert re.sub(" at 0x[0-9a-f]+", "", repr(one)) == re.sub(" at 0x[0-9a-f]+", "", repr(two)), f.name
+            continue
+        assert all(name in two for name in HARDENING[f.name]), f.name  # the Robotd task keeps them
+        assert list(one) == [name for name in two if name not in HARDENING[f.name]], f.name
+        assert all(repr(one[name]) == repr(two[name]) for name in one), f.name
+    action = stage1.actions["joint_pos"]
+    assert type(action) is RobotdJointPositionActionCfg
+    assert (action.voltage_adapt, action.nominal_voltage, action.head_lowpass, action.legs_lowpass) == (True, 7.4, 0.5, 0.7)
+    assert stage1.scene.entities["robot"].spec_fn is stage2.scene.entities["robot"].spec_fn
+    (actuator,) = stage1.scene.entities["robot"].articulation.actuators
+    assert actuator.vin_range == (7.0, 8.4)
+
+
+def test_sitstand_stage1_resumes_into_the_robotd_task():
+    assert load_rl_cfg(STAGE1_SITSTAND) == load_rl_cfg(ROBOTD_SITSTAND)
+    assert load_rl_cfg(STAGE1_SITSTAND).experiment_name == "microduck_sitstand_robotd_hd1910"
+
+
+def test_sitstand_stage1_cut_fails_without_the_hardening():
+    cfg = load_env_cfg(ROBOTD_SITSTAND)
+    del cfg.events["seated_tip"]
+    with pytest.raises(KeyError, match=r"events\.seated_tip"):
+        _without_seated_fallback_hardening(cfg)
+    assert "neck_strain_leaned" in cfg.rewards and "seated_head_jerk" in cfg.events  # nothing taken out
+    with pytest.raises(KeyError, match="neck_strain_leaned"):
+        _without_seated_fallback_hardening(load_env_cfg(STAGE1_SITSTAND))
+
+
 def test_velstand_hd1910_never_downloads_xl330_teachers():
     bc = load_rl_cfg("Mjlab-VelStand-Flat-MicroDuck-HD1910").algorithm.bc_cfg
     assert bc["wandb_run_path"] is None and bc["anchor_wandb_run_path"] is None
@@ -162,7 +205,8 @@ def test_two_stage_pairs_share_an_experiment():
     for first, second in (("Mjlab-GroundPick-Flat-MicroDuck-HD1910", "Mjlab-GroundPick-Flat-Backlash-MicroDuck-HD1910"),
                           ("Mjlab-BallKickLeft-Flat-MicroDuck-HD1910", "Mjlab-BallKickLeft-Flat-Backlash-MicroDuck-HD1910"),
                           ("Mjlab-VelStand-Flat-MicroDuck-HD1910", "Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910"),
-                          ("Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Flat-Backlash-MicroDuck-HD1910")):
+                          ("Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Flat-Backlash-MicroDuck-HD1910"),
+                          ("Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd", "Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd")):
         assert load_rl_cfg(first).experiment_name == load_rl_cfg(second).experiment_name
 
 

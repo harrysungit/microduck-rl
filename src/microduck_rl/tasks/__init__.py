@@ -100,7 +100,8 @@ for _task_id, _kw, _backlash in HD1910_TASKS:
 
 # The official skills on the HD-1910 duck: each family's env cfg on the HD-1910 robot of the model it
 # uses, backlash twins on the dense Jacobian, and an experiment of its own. A stage that continues
-# another (Flat -> Backlash) shares that stage's experiment so a plain resume finds it.
+# another (Flat -> Backlash, sit-stand Stage1 -> Robotd) shares that stage's experiment so a plain
+# resume finds it.
 import os as _os
 
 from microduck_rl.actuators.hd1910.robot import (
@@ -157,6 +158,38 @@ def _make_sitstand_robotd_env_cfg(**kwargs):
     return cfg
 
 
+# Pollen trains sit-stand in two stages: from scratch on the config of c832147, then resumed on that of
+# 77ffadf, the pinned one. 77ffadf's config is c832147's plus the seated fall-back hardening below, so
+# stage 1 is the pinned config without it.
+SEATED_FALLBACK_HARDENING = {
+    "rewards": ("neck_strain_leaned",),
+    "events": ("seated_head_jerk", "seated_tip"),
+    "curriculum": ("seated_head_jerk_prob", "seated_tip_range"),
+}
+
+
+def _without_seated_fallback_hardening(cfg):
+    """Take the seated fall-back hardening out of a sit-stand env cfg.
+
+    Fails, and leaves the cfg as it was, if any of its terms is missing: the pinned config would then
+    not be the one stage 1 is cut from.
+    """
+    missing = [f"{part}.{name}" for part, names in SEATED_FALLBACK_HARDENING.items()
+               for name in names if name not in getattr(cfg, part)]
+    if missing:
+        raise KeyError(f"the sit-stand config has no {', '.join(missing)}")
+    for part, names in SEATED_FALLBACK_HARDENING.items():
+        for name in names:
+            del getattr(cfg, part)[name]
+    return cfg
+
+
+def _make_sitstand_stage1_robotd_env_cfg(**kwargs):
+    """Stage 1 of the official sit-stand recipe with robotd's chain: the Robotd task without the seated
+    fall-back hardening. The Robotd task, stage 2, resumes from its last checkpoint."""
+    return _without_seated_fallback_hardening(_make_sitstand_robotd_env_cfg(**kwargs))
+
+
 _GC, _GC_BL = MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG, MICRODUCK_GROUNDCONTACT_BACKLASH_HD1910_ROBOT_CFG
 _GC_ROBOTD = MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG
 _AC, _AC_BL = MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG, MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG
@@ -164,6 +197,7 @@ _GROUND_PICK_RL = _hd1910_rl(MicroduckGroundPickRlCfg, "ground_pick_hd1910")
 _KICK_RIGHT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_right_hd1910")
 _KICK_LEFT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_left_hd1910")
 _VELSTAND_RL = _hd1910_velstand_rl()
+_SITSTAND_ROBOTD_RL = _hd1910_rl(MicroduckSitStandRlCfg, "microduck_sitstand_robotd_hd1910")
 
 # (task id, env cfg factory, factory kwargs, rl cfg, robot, backlash robot)
 HD1910_SKILL_TASKS = (
@@ -171,8 +205,10 @@ HD1910_SKILL_TASKS = (
      _hd1910_rl(MicroduckStandUpRlCfg, "microduck_stand_hd1910"), _GC, None),
     ("Mjlab-SitStand-Flat-MicroDuck-HD1910", make_microduck_sitstand_env_cfg, {},
      _hd1910_rl(MicroduckSitStandRlCfg, "microduck_sitstand_hd1910"), _GC, None),
+    ("Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd", _make_sitstand_stage1_robotd_env_cfg, {},
+     _SITSTAND_ROBOTD_RL, _GC_ROBOTD, None),
     ("Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd", _make_sitstand_robotd_env_cfg, {},
-     _hd1910_rl(MicroduckSitStandRlCfg, "microduck_sitstand_robotd_hd1910"), _GC_ROBOTD, None),
+     _SITSTAND_ROBOTD_RL, _GC_ROBOTD, None),
     ("Mjlab-GroundPick-Flat-MicroDuck-HD1910", make_microduck_ground_pick_env_cfg, {}, _GROUND_PICK_RL, _GC, None),
     ("Mjlab-GroundPick-Flat-Backlash-MicroDuck-HD1910", make_microduck_ground_pick_env_cfg, {}, _GROUND_PICK_RL, None, _GC_BL),
     ("Mjlab-BallKick-Flat-MicroDuck-HD1910", make_microduck_ball_kick_env_cfg, {"kick_foot": "right"}, _KICK_RIGHT_RL, _GC, None),

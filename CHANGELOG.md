@@ -41,6 +41,18 @@
 - sim2sim's `seated_pose` takes the largest tilt; its draws do not change.
 - Tests clear `MICRODUCK_RL_*` from the environment: under `env/activate.sh`
   the upstream-check test fetched its fixture into the shared review cache.
+- The HD-1910 mass model takes the masses weighed on our duck (2026-11-28,
+  metal servo horns fitted): 128.7 g per leg, 567.8 g for the head, trunk and
+  battery, 825.2 g in all (it was 0.82 kg, with 141.0 g legs). A leg keeps
+  its four 21 g servo housings and scales the rest of its mass and inertia;
+  the head and neck keep the model's 294.9 g, since how head and trunk split
+  was not weighed; `trunk_base` takes the rest, 272.9 g. Every HD-1910 robot
+  and task, and the sim2sim scenes, use it.
+- `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd` and
+  `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`: the walk and the forward roll
+  with robotd's chain over a 7.0–8.4 V battery, made as the Robotd sit-stand
+  is; everything else is the plain HD-1910 task's. The walk's robot is the
+  walk model on that battery.
 
 ## 0.1.0 (2026-11-06)
 

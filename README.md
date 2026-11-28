@@ -15,7 +15,8 @@ What it adds:
 
 - **The Feetech HD-1910 servo.** An actuator model (BAM's Feetech control law
   with LuwuDynamics' HD-1910 M6 fit, firmware P = 5, supply sag), a mass model
-  (21 g servos, a 0.82 kg build) and HD-1910 versions of the official tasks.
+  (21 g servos, the robot's weighed legs and total: 128.7 g per leg, 825.2 g)
+  and HD-1910 versions of the official tasks.
 - **ROCm.** mjlab and MuJoCo Warp on AMD GPUs through
   [AMD's Warp HIP port](https://github.com/AMD-Ecosystem/warp/tree/amd-integration-halo),
   with the fixes that make it fast: 7.3x the throughput of a plain port on a
@@ -50,7 +51,7 @@ The Roulade trains but does not pass its contract; see the
 
 ## Tasks
 
-15 HD-1910 tasks, each the official task on the HD-1910 robot:
+19 HD-1910 tasks. Fifteen are the official tasks on the HD-1910 robot:
 
 - `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`, `Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
@@ -59,9 +60,15 @@ The Roulade trains but does not pass its contract; see the
 - `Mjlab-BallKick-Flat-MicroDuck-HD1910`, `Mjlab-BallKickLeft-Flat[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910`
 
-`Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd` is sit-stand with the target
-processing robotd applies on the robot (voltage scale, low-pass) and a
-7.0–8.4 V battery; see [DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets).
+Four add the target processing robotd applies on the robot (voltage scale,
+low-pass) and a 7.0–8.4 V battery; see
+[DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets):
+
+- `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd`, `Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd`:
+  the two stages of Pollen's sit-stand recipe; stage 1 lacks the seated
+  fall-back hardening of stage 2 and shares its experiment
+- `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`: the walk
+- `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`: the forward roll
 
 Backlash variants use the dense Jacobian: with 34 DOFs, MuJoCo Warp would pick
 its sparse path, which is slower here. VelStand's behaviour cloning takes its

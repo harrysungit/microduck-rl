@@ -110,6 +110,7 @@ from microduck_rl.actuators.hd1910.robot import (
     MICRODUCK_GROUNDCONTACT_BACKLASH_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG,
+    MICRODUCK_WALK_ROBOTD_HD1910_ROBOT_CFG,
 )
 
 
@@ -142,13 +143,13 @@ def _hd1910_velstand_rl():
     return rl
 
 
-def _make_sitstand_robotd_env_cfg(**kwargs):
-    """Sit-stand whose joint targets go through robotd's deployment chain (actions/robotd.py).
+def _with_robotd_chain(cfg):
+    """An official env cfg whose joint targets go through robotd's deployment chain (actions/robotd.py).
 
-    Everything else is the official sit-stand config: rewards, curricula, commands and
-    observations, including the raw last action. The plain HD-1910 sit-stand task stays as it was.
+    The action term becomes RobotdJointPositionActionCfg with every field of the official
+    JointPositionActionCfg. Everything else stays: rewards, curricula, commands and observations,
+    including the raw last action.
     """
-    cfg = make_microduck_sitstand_env_cfg(**kwargs)
     action = cfg.actions["joint_pos"]
     if type(action) is not JointPositionActionCfg:
         raise TypeError(f"expected the official JointPositionActionCfg, got {type(action).__name__}")
@@ -156,6 +157,20 @@ def _make_sitstand_robotd_env_cfg(**kwargs):
         **{f.name: getattr(action, f.name) for f in _fields(action)}
     )
     return cfg
+
+
+# The -Robotd tasks: an official config with robotd's chain, on its model's HD-1910 robot with the
+# battery robotd's voltage scale reads (ROBOTD_VIN_RANGE). The plain HD-1910 tasks stay as they were.
+def _make_sitstand_robotd_env_cfg(**kwargs):
+    return _with_robotd_chain(make_microduck_sitstand_env_cfg(**kwargs))
+
+
+def _make_velocity_robotd_env_cfg(**kwargs):
+    return _with_robotd_chain(make_microduck_velocity_env_cfg(**kwargs))
+
+
+def _make_roulade_robotd_env_cfg(**kwargs):
+    return _with_robotd_chain(make_microduck_roulade_env_cfg(**kwargs))
 
 
 # Pollen trains sit-stand in two stages: from scratch on the config of c832147, then resumed on that of
@@ -192,6 +207,7 @@ def _make_sitstand_stage1_robotd_env_cfg(**kwargs):
 
 _GC, _GC_BL = MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG, MICRODUCK_GROUNDCONTACT_BACKLASH_HD1910_ROBOT_CFG
 _GC_ROBOTD = MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG
+_WALK_ROBOTD = MICRODUCK_WALK_ROBOTD_HD1910_ROBOT_CFG
 _AC, _AC_BL = MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG, MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG
 _GROUND_PICK_RL = _hd1910_rl(MicroduckGroundPickRlCfg, "ground_pick_hd1910")
 _KICK_RIGHT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_right_hd1910")
@@ -217,6 +233,10 @@ HD1910_SKILL_TASKS = (
      _KICK_LEFT_RL, None, _GC_BL),
     ("Mjlab-Roulade-Flat-MicroDuck-HD1910", make_microduck_roulade_env_cfg, {},
      _hd1910_rl(MicroduckRouladeRlCfg, "microduck_roulade_hd1910"), _GC, None),
+    ("Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd", _make_roulade_robotd_env_cfg, {},
+     _hd1910_rl(MicroduckRouladeRlCfg, "microduck_roulade_robotd_hd1910"), _GC_ROBOTD, None),
+    ("Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd", _make_velocity_robotd_env_cfg, {},
+     _hd1910_rl(MicroduckRlCfg, "velocity_robotd_hd1910"), _WALK_ROBOTD, None),
     ("Mjlab-VelStand-Flat-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, _AC, None),
     ("Mjlab-VelStand-Flat-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, None, _AC_BL),
     ("Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {"rough": True},

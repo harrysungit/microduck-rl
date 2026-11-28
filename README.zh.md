@@ -11,7 +11,7 @@
 它加了什么：
 
 - **飞特 HD-1910 舵机**：执行器模型（BAM 的飞特控制律，配 LuwuDynamics 的 HD-1910 M6 参数，固件 P = 5，
-  含电源压降）、质量模型（每颗舵机 21 g，整机 0.82 kg），以及官方任务的 HD-1910 版。
+  含电源压降）、质量模型（每颗舵机 21 g，按实测：每条腿 128.7 g，整机 825.2 g），以及官方任务的 HD-1910 版。
 - **ROCm**：借助 [AMD 的 Warp HIP 移植](https://github.com/AMD-Ecosystem/warp/tree/amd-integration-halo)，
   让 mjlab 和 MuJoCo Warp 跑在 AMD GPU 上，并修掉拖慢它的几处问题：在 Radeon 8060S（gfx1151）上吞吐是
   直接移植的 7.3 倍。见 [benchmark/](benchmark/README.md) 和 [docs/ROCM.md](docs/ROCM.md)。
@@ -36,7 +36,7 @@ Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs
 
 ## 任务
 
-15 个 HD-1910 任务，都是官方任务换上 HD-1910 机器人：
+19 个 HD-1910 任务。其中 15 个是官方任务换上 HD-1910 机器人：
 
 - `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`、`Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
@@ -45,8 +45,13 @@ Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs
 - `Mjlab-BallKick-Flat-MicroDuck-HD1910`、`Mjlab-BallKickLeft-Flat[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910`
 
-`Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd` 是加上 robotd 在机器人上对目标的处理（电压缩放、低通）、
-电池 7.0–8.4 V 的坐站任务，见 [DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets)。
+另外 4 个加上 robotd 在机器人上对目标的处理（电压缩放、低通）和 7.0–8.4 V 电池，见
+[DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets)：
+
+- `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd`、`Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd`：
+  Pollen 坐站配方的两段；第一段没有第二段的坐姿后仰加固，与第二段共用 experiment
+- `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`：走路
+- `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`：前滚翻
 
 带齿隙的版本用稠密雅可比：34 个自由度时 MuJoCo Warp 会选稀疏路径，在这里更慢。VelStand 的行为克隆
 从本地 HD-1910 检查点取老师（`HD1910_STAND_EXPERT`、`HD1910_WALK_ANCHOR`）。

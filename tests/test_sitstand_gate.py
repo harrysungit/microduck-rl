@@ -647,6 +647,11 @@ def test_the_noise_check_counts_sit_downs_and_warns_on_a_noise_started_policy():
     warning = g.noise_warning({"mean": mean, "act0.25": noisy}, 0.2)
     assert warning and "0%" in warning and "80% with act0.25" in warning
     assert g.noise_warning({"mean": noisy, "act0.25": noisy}, 0.2) is None
+    # a state that went non-finite mid-scene keeps its attempts: broken, and the sit-down it cut short is not seated
+    nonfinite = [{"id": "s8", "error": "non-finite state at 7.20 s",
+                  "attempts": [sit(None, False, ["not_in_posture_at_end"]), rise, sit(0.5, False, ["error"]), rise]}]
+    c = g.noise_counts(nonfinite, PROTOCOL)
+    assert (c["attempts"], c["seated"], c["broken"]) == (2, 0, 1)
 
 
 def test_the_noise_check_leaves_the_spec_and_the_verdict_alone():

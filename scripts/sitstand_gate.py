@@ -48,6 +48,7 @@ import math
 import subprocess
 import sys
 import time
+import traceback
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -906,20 +907,21 @@ def sit_downs(scene: dict, protocol: dict) -> int:
 
 def noise_counts(results: list[dict], protocol: dict) -> dict:
     """Sit-down attempts: seated (in the sit posture at the end of the segment), gate successes, head failures. A
-    broken scene's sit-downs count as attempts that did none of these."""
+    broken scene (an exception, or a state that went non-finite) counts as broken, as in summarize(); its sit-downs
+    stay attempts, and one the break cut short is not seated."""
     c = {"attempts": 0, "seated": 0, "successes": 0, "head_failures": 0, "falls": 0, "broken": 0}
     for r in results:
         c["falls"] += r.get("fell_at_s") is not None
+        c["broken"] += bool(r.get("error"))
         attempts = r.get("attempts")
         if not attempts:
-            c["broken"] += 1
             c["attempts"] += sit_downs(r["scene"], protocol)
             continue
         for a in attempts:
             if a["transition"] != "sit-down":
                 continue
             c["attempts"] += 1
-            c["seated"] += a["settled_s"] is not None
+            c["seated"] += a["settled_s"] is not None and "error" not in a["reasons"]
             c["successes"] += a["success"]
             c["head_failures"] += any(why in HEAD_REASONS for why in a["reasons"])
     for key in ("seated", "successes", "head_failures"):
@@ -956,11 +958,14 @@ def noise_check(spec: dict, onnx: Path, assets: Path, servo_params: Path, worker
     keep = ("id", "noise", "init_hash", "fell_at_s", "error", "impact_peak_N", "attempts")
     return {"settings": {**NOISE_CHECK, "sigma_rad": sigma}, "scenes": len(scenes), "conditions": conditions,
             "warning": noise_warning(conditions, NOISE_CHECK["warn_gap"]),
-            "init_hash_mismatches": sorted({r["id"] for r in noisy if r.get("init_hash") != start[r["id"]]}),
+            "init_hash_mismatches": sorted({r["id"] for r in noisy  # a broken scene has no start to compare
+                                            if r.get("init_hash") is not None and r["init_hash"] != start[r["id"]]}),
             "noisy_scenes": [{k: r.get(k) for k in keep} for r in noisy]}
 
 
 def noise_markdown(nc: dict) -> list[str]:
+    if "error" in nc:
+        return ["## Noise check (reported, not part of the verdict)", "", f"The noise check failed: `{nc['error']}`"]
     st = nc["settings"]
     how = "; ".join(f"{c}: {v['k']:g} sigma " + ("on every action" if v["burst_s"] is None else
                                                 f"in the first {v['burst_s']:g} s of each sit command")
@@ -1006,6 +1011,8 @@ def main() -> None:
     ap.add_argument("--noise-sigma", type=float, default=NOISE_CHECK["sigma_rad"],
                     help="action noise sigma in rad (default: the HD-1910 sit-stand runs' learned std)")
     args = ap.parse_args()
+    if args.noise_check_only and (args.videos or args.reference):
+        ap.error("--noise-check-only runs no gate: no --videos, no --reference")
 
     spec, spec_sha = load_spec(args.spec)
     overrides = {}
@@ -1061,8 +1068,11 @@ def main() -> None:
                              "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
               "scenes": results}
     if args.noise_check:
-        report["noise_check"] = noise_check(spec, args.onnx, args.assets, args.servo_params, args.workers,
-                                            args.noise_sigma, mean_results=results)
+        try:
+            report["noise_check"] = noise_check(spec, args.onnx, args.assets, args.servo_params, args.workers,
+                                                args.noise_sigma, mean_results=results)
+        except Exception:  # noqa: BLE001 - a report-only check must not keep the verdict from being written
+            report["noise_check"] = {"error": traceback.format_exc(limit=3).replace("\n", " | ")}
     if args.videos:
         vdir = args.out_dir / "videos"
         vdir.mkdir(exist_ok=True)
@@ -1085,7 +1095,9 @@ def main() -> None:
     write_markdown(args.out_dir, report)
     c = summary["conditions"]
     print(f"{status}: " + ", ".join(f"{k} {_pct(v)}" for k, v in c.items()) + (f" — {'; '.join(reasons)}" if reasons else ""))
-    if args.noise_check:
+    if args.noise_check and "error" in report["noise_check"]:
+        print("noise check failed: " + report["noise_check"]["error"])
+    elif args.noise_check:
         nc = report["noise_check"]
         print("noise check: " + ", ".join(f"{k} seated {v['seated']}/{v['attempts']}" for k, v in nc["conditions"].items())
               + (f" — WARNING {nc['warning']}" if nc["warning"] else " — no warning"))

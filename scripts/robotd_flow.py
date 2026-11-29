@@ -200,7 +200,7 @@ def check_world(base, env, skill_meta: dict) -> tuple[list[str], list[str]]:
     home, offset, scale = skill_meta["default_joint_pos"], getattr(term, "_offset", None), getattr(term, "_scale", None)
     if home is not None and offset is not None:
         o = _array(offset).reshape(-1)[-len(home):]
-        if o.size != len(home) or np.max(np.abs(o - np.asarray(home))) > 1e-5:
+        if o.size != len(home) or np.max(np.abs(o - np.asarray(home))) > 1e-3:  # the metadata keeps 3 decimals
             why.append("the world's home pose differs from the ONNX's")
     if scale is not None and np.max(np.abs(_array(scale) - skill_meta["action_scale"])) > 1e-6:
         why.append("the world's action scale differs from the ONNX's")

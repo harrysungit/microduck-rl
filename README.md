@@ -137,6 +137,10 @@ python scripts/sim2sim.py --onnx policy.onnx --assets logs/sim2sim/assets --out-
 # Sit-stand: every posture command an attempt, on the training's physics with robotd's chain
 python scripts/sitstand_gate.py --onnx sitstand.onnx --assets logs/sim2sim/assets \
     --out-dir logs/results/sitstand_gate --videos
+
+# A skill the way robotd runs it: the gait holds the stand or takes over after the skill's window
+python scripts/robotd_flow.py --skill sitstand --task Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd \
+    --onnx sitstand.onnx --gait-onnx walk.onnx --out-dir logs/results/sitstand_robotd --video
 ```
 
 The verdict is ACCEPTED, FAILED or UNVERIFIED. UNVERIFIED means nothing failed
@@ -160,6 +164,16 @@ it, so a policy can sit in training only because the noise starts each
 sit-down. The nominal stand_cycle and sit_cycle scenes run again with action
 noise; seated clearly more often with noise than on the mean is a warning.
 `--noise-check-only` runs just that check.
+
+`scripts/robotd_flow.py` runs a skill the way robotd runs it on the robot.
+The gait holds the stand; a sit request hands the robot to the sit-stand
+network, which rises for robotd's window (1 s) before the gait takes over
+again; a roulade drives for its 1 s window and then hands back. The skill
+checks above run a skill network alone for seconds, which shows states the
+robot never reaches. It reports how often the sequence works over many
+worlds and records one clean video, the one to review for a candidate. It
+refuses a gait network whose observation size, joint order, home pose or
+action scale differs from the skill's.
 
 To deploy, export with Pollen's `scripts/export.py`, which bakes the
 observation normalizer into the ONNX. [docs/DEPLOY.md](docs/DEPLOY.md) has the

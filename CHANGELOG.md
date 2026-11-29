@@ -38,6 +38,13 @@
   (0.25 sigma on every action; 1 sigma in the first 0.5 s of each sit
   command); seated more often with noise by more than 0.2 is a warning.
   `--noise-check-only` runs only that. The spec and its sha256 are unchanged.
+- `scripts/robotd_flow.py`: sit-stand and roulade the way robotd runs them,
+  in the training world. The gait holds the stand and takes over after the
+  skill's window (1 s for the roulade and for the sit-stand rise), with the
+  last action and the low-pass state carried over. Reports success over many
+  worlds (clean and trained) and records one clean video; refuses a gait
+  network with another observation size, joint order, home pose or action
+  scale.
 - Tests clear `MICRODUCK_RL_*` from the environment: under `env/activate.sh`
   the upstream-check test fetched its fixture into the shared review cache.
 

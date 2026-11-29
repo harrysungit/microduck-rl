@@ -154,6 +154,12 @@ and how hard. Its verdict, PASSED, FAILED or UNDECIDED, is a stage check:
 the protocol and the thresholds are in
 [scripts/sitstand_gate.json](scripts/sitstand_gate.json), and `--videos`
 renders one scene per scenario by a fixed rule for the review.
+`--noise-check` adds a report that is not part of the verdict: the gate runs
+the policy's mean, as the robot does, while training samples actions around
+it, so a policy can sit in training only because the noise starts each
+sit-down. The nominal stand_cycle and sit_cycle scenes run again with action
+noise; seated clearly more often with noise than on the mean is a warning.
+`--noise-check-only` runs just that check.
 
 To deploy, export with Pollen's `scripts/export.py`, which bakes the
 observation normalizer into the ONNX. [docs/DEPLOY.md](docs/DEPLOY.md) has the

@@ -27,6 +27,13 @@ and each condition's success rate at least its threshold. PASSED, FAILED, or UND
 The protocol and the criteria are in sitstand_gate.json; the report records its sha256. The verdict never replaces
 the final review of full-motion videos or a robot test; --videos renders one scene per scenario by a fixed rule.
 
+--noise-check adds a report, never part of the verdict: whether the policy starts its sit-downs on its own. The gate
+runs the ONNX mean, as the robot does; rsl_rl trains on actions sampled around it (std ~0.2 rad), so a mean that
+holds the stand under a sit command still sits in training and in the training log. The nominal stand_cycle and
+sit_cycle scenes run again with 0.25 sigma noise on every action and with 1 sigma in the first 0.5 s of each sit
+command; seated far more often with noise than on the mean (by more than 0.2, acceptance.py's noise-start gap) is a
+warning. --noise-check-only runs just that (the mean and the two noises on those scenes) and writes noise_check.json.
+
     python scripts/sitstand_gate.py --onnx policy.onnx --assets <sim2sim_assets dir> --out-dir <dir> [--videos]
 """
 
@@ -784,6 +791,8 @@ def write_markdown(out: Path, report: dict) -> None:
                          f"(videos/{Path(v['full']).name}) | " + (
                              f"[{Path(v['slow']).name}](videos/{Path(v['slow']).name}) ({v['slow_reason']}, "
                              f"{v['slow_window'][0]:.2f}-{v['slow_window'][1]:.2f} s)" if v.get("slow") else "-") + " |")
+    if report.get("noise_check"):
+        lines += [""] + noise_markdown(report["noise_check"])
     (out / "README.md").write_text("\n".join(lines) + "\n")
 
 
@@ -830,6 +839,153 @@ def _job(args):
     return run_scene(*args)
 
 
+# -- noise check (reported, never part of the verdict) --------------------------------------------------------------
+NOISE_CHECK = {
+    "version": 1,
+    "scenarios": ["stand_cycle", "sit_cycle"],
+    "condition": "nominal",
+    "sigma_rad": 0.2,  # the learned std of the HD-1910 sit-stand runs, 0.19-0.22 rad on every joint
+    "noise": {"act0.25": {"k": 0.25, "burst_s": None}, "burst0.5": {"k": 1.0, "burst_s": 0.5}},
+    "warn_gap": 0.2,  # acceptance.py's noise-start gap
+}
+
+
+class NoisyPolicy(GatePolicy):
+    """The mean plus k * sigma Gaussian noise: on every tick, or only in the first burst_s of each sit command. The
+    noisy action is what robotd's chain receives and what the next observation reports as the last action, as when
+    rsl_rl samples an action in training."""
+
+    def __init__(self, path: Path, k: float, sigma: float, burst_s: float | None, postures: list[str], seg_s: float,
+                 start_posture: str, rng: np.random.Generator):
+        super().__init__(path)
+        self.k, self.sigma, self.burst_s, self.rng = k, sigma, burst_s, rng
+        self.postures, self.seg_s, self.start_posture, self.tick = postures, seg_s, start_posture, 0
+
+    def noisy(self, t: float) -> bool:
+        if self.burst_s is None:
+            return True
+        seg = min(int(t // self.seg_s + 1e-9), len(self.postures) - 1)
+        before = self.postures[seg - 1] if seg else self.start_posture
+        return self.postures[seg] == "sit" and before != "sit" and t - seg * self.seg_s < self.burst_s - 1e-9
+
+    def __call__(self, obs: np.ndarray) -> np.ndarray:
+        action = super().__call__(obs)
+        t = self.tick * CONTROL_DT
+        self.tick += 1
+        return action + self.k * self.sigma * self.rng.standard_normal(action.shape) if self.noisy(t) else action
+
+
+def noise_scenes(protocol: dict) -> list[Scene]:
+    nc = NOISE_CHECK
+    return [Scene("posture", name, nc["condition"], float(vin), seed, False)
+            for name in nc["scenarios"] for vin in protocol["voltages"] for seed in range(protocol["seeds"])]
+
+
+def _noise_job(args):
+    scene, spec, onnx, assets, servo_params, cond, sigma = args
+    protocol, noise = spec["protocol"], NOISE_CHECK["noise"][cond]
+    rng = np.random.default_rng(int(hashlib.sha256(f"noise-check|{cond}|{scene.id}".encode()).hexdigest()[:16], 16))
+    start = "sit" if start_of(scene, protocol) == "seated" else "stand"
+    try:
+        policy = NoisyPolicy(onnx, noise["k"], sigma, noise["burst_s"], postures_of(scene, protocol),
+                             protocol["segment_s"], start, rng)
+    except Exception as exc:  # noqa: BLE001 - as run_scene: a broken scene stays in the denominator
+        return {"id": scene.id, "scene": vars(scene), "error": repr(exc), "noise": cond}
+    return {**run_scene(scene, spec, onnx, assets, servo_params, policy=policy), "noise": cond}
+
+
+def sit_downs(scene: dict, protocol: dict) -> int:
+    postures = protocol["scenarios"][scene["scenario"]]
+    before = "sit" if postures["start"] == "seated" else "stand"
+    n = 0
+    for posture in postures["postures"]:
+        n += posture == "sit" and before != "sit"
+        before = posture
+    return n
+
+
+def noise_counts(results: list[dict], protocol: dict) -> dict:
+    """Sit-down attempts: seated (in the sit posture at the end of the segment), gate successes, head failures. A
+    broken scene's sit-downs count as attempts that did none of these."""
+    c = {"attempts": 0, "seated": 0, "successes": 0, "head_failures": 0, "falls": 0, "broken": 0}
+    for r in results:
+        c["falls"] += r.get("fell_at_s") is not None
+        attempts = r.get("attempts")
+        if not attempts:
+            c["broken"] += 1
+            c["attempts"] += sit_downs(r["scene"], protocol)
+            continue
+        for a in attempts:
+            if a["transition"] != "sit-down":
+                continue
+            c["attempts"] += 1
+            c["seated"] += a["settled_s"] is not None
+            c["successes"] += a["success"]
+            c["head_failures"] += any(why in HEAD_REASONS for why in a["reasons"])
+    for key in ("seated", "successes", "head_failures"):
+        c[f"{key}_rate"] = c[key] / c["attempts"] if c["attempts"] else None
+    return c
+
+
+def noise_warning(conditions: dict, gap: float) -> str | None:
+    mean = conditions["mean"]["seated_rate"] or 0.0
+    over = {c: v["seated_rate"] for c, v in conditions.items() if c != "mean" and (v["seated_rate"] or 0.0) - mean > gap}
+    if not over:
+        return None
+    return (f"sits only when noise starts it: seated {mean:.0%} of sit-downs on the mean, "
+            + ", ".join(f"{rate:.0%} with {c}" for c, rate in over.items()) + f" (gap > {gap:g})")
+
+
+def noise_check(spec: dict, onnx: Path, assets: Path, servo_params: Path, workers: int, sigma: float,
+                mean_results: list[dict] | None = None) -> dict:
+    """The noise check on the nominal stand_cycle and sit_cycle scenes; mean_results reuses the gate's own run."""
+    protocol = spec["protocol"]
+    scenes = noise_scenes(protocol)
+    ids = {s.id for s in scenes}
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        if mean_results is None:
+            mean_results = list(pool.map(_job, [(s, spec, onnx, assets, servo_params) for s in scenes], chunksize=4))
+        noisy = list(pool.map(_noise_job, [(s, spec, onnx, assets, servo_params, cond, sigma)
+                                           for cond in NOISE_CHECK["noise"] for s in scenes], chunksize=4))
+    mean_results = [r for r in mean_results if r["id"] in ids]
+    assert len(mean_results) == len(scenes), "the gate's run lacks some noise-check scenes"
+    conditions = {"mean": noise_counts(mean_results, protocol)}
+    for cond in NOISE_CHECK["noise"]:
+        conditions[cond] = noise_counts([r for r in noisy if r["noise"] == cond], protocol)
+    start = {r["id"]: r.get("init_hash") for r in mean_results}
+    keep = ("id", "noise", "init_hash", "fell_at_s", "error", "impact_peak_N", "attempts")
+    return {"settings": {**NOISE_CHECK, "sigma_rad": sigma}, "scenes": len(scenes), "conditions": conditions,
+            "warning": noise_warning(conditions, NOISE_CHECK["warn_gap"]),
+            "init_hash_mismatches": sorted({r["id"] for r in noisy if r.get("init_hash") != start[r["id"]]}),
+            "noisy_scenes": [{k: r.get(k) for k in keep} for r in noisy]}
+
+
+def noise_markdown(nc: dict) -> list[str]:
+    st = nc["settings"]
+    how = "; ".join(f"{c}: {v['k']:g} sigma " + ("on every action" if v["burst_s"] is None else
+                                                f"in the first {v['burst_s']:g} s of each sit command")
+                    for c, v in st["noise"].items())
+    rate = lambda v: "-" if v is None else f"{v:.0%}"  # noqa: E731
+    lines = ["## Noise check (reported, not part of the verdict)", "",
+             f"Sit-down attempts of the {st['condition']} {' and '.join(st['scenarios'])} scenes ({nc['scenes']} "
+             f"scenes), on the policy's mean as the robot runs it, and with Gaussian action noise of sigma "
+             f"{st['sigma_rad']:g} rad ({how}); the noise reaches robotd's chain and the next observation's last "
+             "action, as a sampled action does in training. Seated: in the sit posture at the end of the segment. "
+             f"Seated more often with noise than on the mean by more than {st['warn_gap']:g} means the policy starts "
+             "its sit-downs only when noise pushes it, and the robot runs the mean.", "",
+             "| actions | sit-downs | seated | gate successes | head failures | falls (scenes) | broken scenes |",
+             "|---|---|---|---|---|---|---|"]
+    for c, v in nc["conditions"].items():
+        lines.append(f"| {c} | {v['attempts']} | {v['seated']} ({rate(v['seated_rate'])}) | {v['successes']} "
+                     f"({rate(v['successes_rate'])}) | {v['head_failures']} | {v['falls']} | {v['broken']} |")
+    lines += ["", f"**Warning: {nc['warning']}.**" if nc["warning"] else
+              "No warning: with noise it is not seated clearly more often than on its mean."]
+    if nc["init_hash_mismatches"]:
+        lines += ["", f"{len(nc['init_hash_mismatches'])} noisy scenes started differently from the mean's: "
+                  "not comparable."]
+    return lines
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--onnx", type=Path, required=True)
@@ -843,6 +999,12 @@ def main() -> None:
     ap.add_argument("--title", help="name in the report's title; default: the ONNX file's parent directory")
     ap.add_argument("--seeds", type=int, help="override the seed count (a quick look; the report is then not a gate run)")
     ap.add_argument("--fallback-scenes", type=int, help="override the fall-back scene count (same caveat)")
+    ap.add_argument("--noise-check", action="store_true",
+                    help="also report whether sit-downs need the training's action noise (not part of the verdict)")
+    ap.add_argument("--noise-check-only", action="store_true",
+                    help="run only the noise check, no gate and no verdict: noise_check.json and noise_check.md")
+    ap.add_argument("--noise-sigma", type=float, default=NOISE_CHECK["sigma_rad"],
+                    help="action noise sigma in rad (default: the HD-1910 sit-stand runs' learned std)")
     args = ap.parse_args()
 
     spec, spec_sha = load_spec(args.spec)
@@ -851,8 +1013,30 @@ def main() -> None:
         overrides["seeds"] = spec["protocol"]["seeds"] = args.seeds
     if args.fallback_scenes is not None:
         overrides["fallback_scenes"] = spec["protocol"]["fallback"]["scenes_per_variant"] = args.fallback_scenes
-    scenes = posture_scenes(spec["protocol"]) + fallback_scenes(spec["protocol"])
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    if args.noise_check_only:
+        t0 = time.time()
+        nc = noise_check(spec, args.onnx, args.assets, args.servo_params, args.workers, args.noise_sigma)
+        title = args.title or args.onnx.resolve().parent.name
+        nc["provenance"] = {"title": title, "onnx": str(args.onnx.resolve()), "onnx_sha256": sha256(args.onnx),
+                            "spec": str(args.spec.resolve()), "spec_sha256": spec_sha, "overrides": overrides,
+                            "assets": str(args.assets.resolve()), "assets_sha256": tree_sha256(args.assets)[0],
+                            "model_sha256": model_sha256(args.assets / "scene_hd1910_groundcontact.xml"),
+                            "servo_sha256": sha256(args.servo_params), "code": code_identity(), "argv": sys.argv,
+                            "workers": args.workers, "elapsed_s": time.time() - t0,
+                            "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        (args.out_dir / "noise_check.json").write_text(json.dumps(nc, indent=1, default=float) + "\n")
+        pv = nc["provenance"]
+        (args.out_dir / "noise_check.md").write_text("\n".join(
+            [f"# Sit-stand noise check: {title}", "", "Not a gate run and no verdict.", "",
+             f"- Policy: `{pv['onnx']}` (sha256 `{pv['onnx_sha256']}`)",
+             f"- Spec: `{pv['spec']}` (sha256 `{pv['spec_sha256']}`); scenes `{pv['assets']}` (compiled model "
+             f"`{pv['model_sha256'][:16]}…`)", f"- Code: {pv['code']}; {pv['elapsed_s']:.0f} s on {pv['workers']} workers",
+             ""] + noise_markdown(nc)) + "\n")
+        print(f"noise check: " + ", ".join(f"{c} seated {v['seated']}/{v['attempts']}" for c, v in nc["conditions"].items())
+              + (f" — WARNING {nc['warning']}" if nc["warning"] else " — no warning"))
+        return
+    scenes = posture_scenes(spec["protocol"]) + fallback_scenes(spec["protocol"])
     t0 = time.time()
     jobs = [(s, spec, args.onnx, args.assets, args.servo_params) for s in scenes]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
@@ -876,6 +1060,9 @@ def main() -> None:
                              "workers": args.workers, "elapsed_s": elapsed,
                              "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
               "scenes": results}
+    if args.noise_check:
+        report["noise_check"] = noise_check(spec, args.onnx, args.assets, args.servo_params, args.workers,
+                                            args.noise_sigma, mean_results=results)
     if args.videos:
         vdir = args.out_dir / "videos"
         vdir.mkdir(exist_ok=True)
@@ -898,6 +1085,10 @@ def main() -> None:
     write_markdown(args.out_dir, report)
     c = summary["conditions"]
     print(f"{status}: " + ", ".join(f"{k} {_pct(v)}" for k, v in c.items()) + (f" — {'; '.join(reasons)}" if reasons else ""))
+    if args.noise_check:
+        nc = report["noise_check"]
+        print("noise check: " + ", ".join(f"{k} seated {v['seated']}/{v['attempts']}" for k, v in nc["conditions"].items())
+              + (f" — WARNING {nc['warning']}" if nc["warning"] else " — no warning"))
 
 
 if __name__ == "__main__":

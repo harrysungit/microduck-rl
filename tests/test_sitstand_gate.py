@@ -2,6 +2,7 @@
 on a stand-in robot with a stand-in policy."""
 
 import copy
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -609,3 +610,48 @@ def test_summary_and_report_from_scene_results(tmp_path):
     assert "Stage automatic check: FAILED" in text and "| sit_hold |" in text
     assert "| stand_hold | 0.0 | 0.0 | - |" in text
     assert "Falls (scenes): nominal 0, disturbed 0" in text and "Thresholds: nominal 98%, disturbed 80%" in text
+
+
+# -- noise check -----------------------------------------------------------------------------------------------------
+def _noisy(scenario, burst_s):
+    p = object.__new__(g.NoisyPolicy)  # no ONNX: only the timing is under test
+    sc = PROTOCOL["scenarios"][scenario]
+    p.burst_s, p.postures, p.seg_s = burst_s, list(sc["postures"]), PROTOCOL["segment_s"]
+    p.start_posture = "sit" if sc["start"] == "seated" else "stand"
+    return p
+
+
+def test_the_noise_burst_covers_the_start_of_each_sit_command_only():
+    seg = PROTOCOL["segment_s"]
+    stand = _noisy("stand_cycle", 0.5)  # standing start: sit, stand, sit, stand
+    assert [stand.noisy(t) for t in (0.0, 0.48, 0.5, 1.0)] == [True, True, False, False]
+    assert not stand.noisy(seg) and stand.noisy(2 * seg) and not stand.noisy(2 * seg + 0.5) and not stand.noisy(3 * seg)
+    seated = _noisy("sit_cycle", 0.5)  # seated start: stand, sit, stand, sit — the first segment is a rise
+    assert not seated.noisy(0.0) and seated.noisy(seg) and not seated.noisy(seg + 0.5) and seated.noisy(3 * seg + 0.2)
+    assert not _noisy("sit_hold", 0.5).noisy(0.0)  # a hold is no sit command
+    assert _noisy("stand_hold", None).noisy(7.3)  # without a burst, every tick is noisy
+
+
+def test_the_noise_check_counts_sit_downs_and_warns_on_a_noise_started_policy():
+    assert g.sit_downs({"scenario": "stand_cycle"}, PROTOCOL) == 2 and g.sit_downs({"scenario": "sit_cycle"}, PROTOCOL) == 2
+    sit = lambda settled, ok, reasons=(): {"transition": "sit-down", "settled_s": settled, "success": ok,  # noqa: E731
+                                           "reasons": list(reasons)}
+    rise = {"transition": "stand-up", "settled_s": 0.3, "success": True, "reasons": []}
+    stuck = [{"id": f"s{i}", "attempts": [sit(None, False, ["not_in_posture_at_end"]), rise] * 2} for i in range(4)]
+    pushed = [{"id": f"s{i}", "attempts": [sit(0.9, False, ["head_impact"]), rise, sit(0.8, True), rise]}
+              for i in range(4)]
+    broken = [{"id": "s9", "scene": {"scenario": "stand_cycle"}, "error": "boom"}]
+    mean, noisy = g.noise_counts(stuck, PROTOCOL), g.noise_counts(pushed + broken, PROTOCOL)
+    assert (mean["attempts"], mean["seated"], mean["successes"]) == (8, 0, 0)
+    assert (noisy["attempts"], noisy["seated"], noisy["successes"], noisy["head_failures"], noisy["broken"]) == (10, 8, 4, 4, 1)
+    warning = g.noise_warning({"mean": mean, "act0.25": noisy}, 0.2)
+    assert warning and "0%" in warning and "80% with act0.25" in warning
+    assert g.noise_warning({"mean": noisy, "act0.25": noisy}, 0.2) is None
+
+
+def test_the_noise_check_leaves_the_spec_and_the_verdict_alone():
+    assert "noise" not in json.dumps(SPEC)  # its settings live in the code, so the criteria's sha256 is unchanged
+    assert g.NOISE_CHECK["scenarios"] == ["stand_cycle", "sit_cycle"] and g.NOISE_CHECK["condition"] == "nominal"
+    assert set(g.NOISE_CHECK["scenarios"]) <= set(PROTOCOL["scenarios"])
+    assert len(g.noise_scenes(PROTOCOL)) == 2 * 2 * PROTOCOL["seeds"]
+

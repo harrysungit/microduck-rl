@@ -32,6 +32,12 @@
   nominal and 80% disturbed, set on kissqy's sit-stand policy (512/512 and
   85.5%). Pollen's seated fall-back metrics are reported, not judged.
 - sim2sim's `seated_pose` takes the largest tilt; its draws do not change.
+- `sitstand_gate.py --noise-check`: a report, not part of the verdict, on
+  whether sit-downs need the training's action noise. The nominal
+  stand_cycle and sit_cycle scenes run on the mean and with 0.2 rad noise
+  (0.25 sigma on every action; 1 sigma in the first 0.5 s of each sit
+  command); seated more often with noise by more than 0.2 is a warning.
+  `--noise-check-only` runs only that. The spec and its sha256 are unchanged.
 - Tests clear `MICRODUCK_RL_*` from the environment: under `env/activate.sh`
   the upstream-check test fetched its fixture into the shared review cache.
 

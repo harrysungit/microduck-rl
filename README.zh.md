@@ -36,7 +36,7 @@ Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs
 
 ## 任务
 
-19 个 HD-1910 任务。其中 15 个是官方任务换上 HD-1910 机器人：
+21 个 HD-1910 任务。其中 15 个是官方任务换上 HD-1910 机器人：
 
 - `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`、`Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
@@ -45,16 +45,18 @@ Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs
 - `Mjlab-BallKick-Flat-MicroDuck-HD1910`、`Mjlab-BallKickLeft-Flat[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910`
 
-另外 4 个加上 robotd 在机器人上对目标的处理（电压缩放、低通）和 7.0–8.4 V 电池，见
+另外 6 个加上 robotd 在机器人上对目标的处理（电压缩放、低通）和 7.0–8.4 V 电池，见
 [DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets)：
 
 - `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd`、`Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd`：
   Pollen 坐站配方的两段；第一段没有第二段的坐姿后仰加固，与第二段共用 experiment
 - `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`：走路
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`：前滚翻
+- `Mjlab-StandUp-Flat-MicroDuck-HD1910-Robotd`：起身
+- `Mjlab-VelStand-Flat-MicroDuck-HD1910-Robotd`：走路并起身
 
 带齿隙的版本用稠密雅可比：34 个自由度时 MuJoCo Warp 会选稀疏路径，在这里更慢。VelStand 的行为克隆
-从本地 HD-1910 检查点取老师（`HD1910_STAND_EXPERT`、`HD1910_WALK_ANCHOR`）。
+（带不带 robotd 链都一样）从本地 HD-1910 检查点取老师（`HD1910_STAND_EXPERT`、`HD1910_WALK_ANCHOR`）。
 
 ## 安装（ROCm，gfx1151）
 

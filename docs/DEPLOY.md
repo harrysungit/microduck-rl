@@ -26,8 +26,8 @@ drives Feetech servos.
 
 The action-to-goal mapping, default pose and limits are those of Pollen's task
 configs, unchanged here, except on the `-Robotd` tasks (sit-stand's two
-stages, the walk and the forward roll), which train with robotd's target
-processing (below).
+stages, the stand-up, the walk, the walk that gets up and the forward roll),
+which train with robotd's target processing (below).
 
 ## What robotd does to the targets
 

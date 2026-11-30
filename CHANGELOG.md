@@ -69,6 +69,14 @@
   with robotd's chain over a 7.0–8.4 V battery, made as the Robotd sit-stand
   is; everything else is the plain HD-1910 task's. The walk's robot is the
   walk model on that battery.
+- `Mjlab-StandUp-Flat-MicroDuck-HD1910-Robotd` and
+  `Mjlab-VelStand-Flat-MicroDuck-HD1910-Robotd`: the stand-up and the walk
+  that gets up, with robotd's chain over the same battery, made the same
+  way; everything else is the plain HD-1910 task's. VelStand's robot is the
+  all-collisions model on that battery. Its behaviour cloning reads the same
+  `HD1910_STAND_EXPERT` and `HD1910_WALK_ANCHOR` as the plain VelStand; each
+  task has an experiment of its own (`microduck_stand_robotd_hd1910`,
+  `velstand_robotd_hd1910`).
 
 ## 0.1.0 (2026-11-06)
 

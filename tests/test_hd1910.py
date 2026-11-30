@@ -1,7 +1,11 @@
 """HD-1910 servo variant: parameters, mass model and task registration (CPU)."""
 
 import hashlib
+import json
+import os
 import re
+import subprocess
+import sys
 from dataclasses import fields, replace
 
 import mujoco
@@ -233,11 +237,14 @@ def test_skill_task_runs_on_the_hd1910_robot(task_id):
 
 
 ROBOTD_SITSTAND, SITSTAND = "Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd", "Mjlab-SitStand-Flat-MicroDuck-HD1910"
+VELSTAND_ROBOTD, VELSTAND = "Mjlab-VelStand-Flat-MicroDuck-HD1910-Robotd", "Mjlab-VelStand-Flat-MicroDuck-HD1910"
 # (Robotd task, the plain HD-1910 task it is made from, the Robotd task's experiment)
 ROBOTD_PAIRS = [
     (ROBOTD_SITSTAND, SITSTAND, "microduck_sitstand_robotd_hd1910"),
     ("Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd", "Mjlab-Velocity-Flat-MicroDuck-HD1910", "velocity_robotd_hd1910"),
     ("Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd", "Mjlab-Roulade-Flat-MicroDuck-HD1910", "microduck_roulade_robotd_hd1910"),
+    ("Mjlab-StandUp-Flat-MicroDuck-HD1910-Robotd", "Mjlab-StandUp-Flat-MicroDuck-HD1910", "microduck_stand_robotd_hd1910"),
+    (VELSTAND_ROBOTD, VELSTAND, "velstand_robotd_hd1910"),
 ]
 
 
@@ -270,6 +277,13 @@ def test_robotd_task_changes_only_the_target_chain_and_the_battery(robotd_id, pl
         if f.name not in ("actions", "scene"):
             assert _masked(getattr(new, f.name)) == _masked(getattr(old, f.name)), f.name
     assert load_rl_cfg(robotd_id) == replace(load_rl_cfg(plain_id), experiment_name=experiment, run_name=experiment)
+
+
+@pytest.mark.parametrize("robotd_id", [robotd_id for robotd_id, _, _ in ROBOTD_PAIRS])
+def test_robotd_task_robot_has_the_build_mass(robotd_id):
+    for play in (False, True):
+        model = load_env_cfg(robotd_id, play=play).scene.entities["robot"].spec_fn().compile()
+        assert 1e3 * model.body_mass.sum() == pytest.approx(825.2, abs=0.1)
 
 
 STAGE1_SITSTAND = "Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd"
@@ -314,10 +328,29 @@ def test_sitstand_stage1_cut_fails_without_the_hardening():
         _without_seated_fallback_hardening(load_env_cfg(STAGE1_SITSTAND))
 
 
-def test_velstand_hd1910_never_downloads_xl330_teachers():
-    bc = load_rl_cfg("Mjlab-VelStand-Flat-MicroDuck-HD1910").algorithm.bc_cfg
+@pytest.mark.parametrize("task_id", [VELSTAND, VELSTAND_ROBOTD])
+def test_velstand_hd1910_never_downloads_xl330_teachers(task_id):
+    bc = load_rl_cfg(task_id).algorithm.bc_cfg
     assert bc["wandb_run_path"] is None and bc["anchor_wandb_run_path"] is None
     assert bc["checkpoint_path"] and bc["anchor_checkpoint_path"]
+
+
+def test_velstand_teachers_come_from_the_environment(tmp_path):
+    """Both VelStand tasks take HD1910_STAND_EXPERT and HD1910_WALK_ANCHOR, read when the tasks are imported."""
+    out = tmp_path / "bc.json"
+    code = ("import json, sys\n"
+            "from mjlab.tasks.registry import load_rl_cfg\n"
+            f"tasks = {[VELSTAND, VELSTAND_ROBOTD]!r}\n"
+            "json.dump({t: load_rl_cfg(t).algorithm.bc_cfg for t in tasks}, open(sys.argv[1], 'w'))\n")
+    env = {**os.environ, "HD1910_STAND_EXPERT": "/teachers/stand.pt", "HD1910_WALK_ANCHOR": "/teachers/walk.pt"}
+    result = subprocess.run([sys.executable, "-c", code, str(out)], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-2000:]
+    bc = json.loads(out.read_text())
+    for task_id in (VELSTAND, VELSTAND_ROBOTD):
+        assert bc[task_id]["checkpoint_path"] == "/teachers/stand.pt", task_id
+        assert bc[task_id]["anchor_checkpoint_path"] == "/teachers/walk.pt", task_id
+        assert bc[task_id]["wandb_run_path"] is None and bc[task_id]["anchor_wandb_run_path"] is None, task_id
+    assert bc[VELSTAND] == bc[VELSTAND_ROBOTD]
 
 
 def test_two_stage_pairs_share_an_experiment():

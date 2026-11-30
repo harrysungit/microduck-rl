@@ -95,3 +95,7 @@ MICRODUCK_WALK_ROBOTD_HD1910_ROBOT_CFG = _robot(get_walk_hd1910_spec, backlash=F
 # Every part colliding: VelStand.
 MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG = _robot(get_allcollisions_hd1910_spec, backlash=False)
 MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG = _robot(get_allcollisions_backlash_hd1910_spec, backlash=True)
+# The same on robotd's battery, for VelStand with robotd's chain.
+MICRODUCK_ALLCOLLISIONS_ROBOTD_HD1910_ROBOT_CFG = _robot(
+    get_allcollisions_hd1910_spec, backlash=False, vin_range=ROBOTD_VIN_RANGE
+)

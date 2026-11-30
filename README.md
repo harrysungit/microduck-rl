@@ -51,7 +51,7 @@ The Roulade trains but does not pass its contract; see the
 
 ## Tasks
 
-19 HD-1910 tasks. Fifteen are the official tasks on the HD-1910 robot:
+21 HD-1910 tasks. Fifteen are the official tasks on the HD-1910 robot:
 
 - `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`, `Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
@@ -60,7 +60,7 @@ The Roulade trains but does not pass its contract; see the
 - `Mjlab-BallKick-Flat-MicroDuck-HD1910`, `Mjlab-BallKickLeft-Flat[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910`
 
-Four add the target processing robotd applies on the robot (voltage scale,
+Six add the target processing robotd applies on the robot (voltage scale,
 low-pass) and a 7.0–8.4 V battery; see
 [DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets):
 
@@ -69,11 +69,13 @@ low-pass) and a 7.0–8.4 V battery; see
   fall-back hardening of stage 2 and shares its experiment
 - `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`: the walk
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`: the forward roll
+- `Mjlab-StandUp-Flat-MicroDuck-HD1910-Robotd`: the stand-up
+- `Mjlab-VelStand-Flat-MicroDuck-HD1910-Robotd`: the walk that gets up
 
 Backlash variants use the dense Jacobian: with 34 DOFs, MuJoCo Warp would pick
-its sparse path, which is slower here. VelStand's behaviour cloning takes its
-teachers from local HD-1910 checkpoints (`HD1910_STAND_EXPERT`,
-`HD1910_WALK_ANCHOR`).
+its sparse path, which is slower here. VelStand's behaviour cloning, with or
+without robotd's chain, takes its teachers from local HD-1910 checkpoints
+(`HD1910_STAND_EXPERT`, `HD1910_WALK_ANCHOR`).
 
 ## Install (ROCm, gfx1151)
 

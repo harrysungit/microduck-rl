@@ -107,6 +107,7 @@ import os as _os
 from microduck_rl.actuators.hd1910.robot import (
     MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG,
     MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG,
+    MICRODUCK_ALLCOLLISIONS_ROBOTD_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_BACKLASH_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG,
@@ -130,8 +131,10 @@ def _hd1910_rl(rl_cfg, name):
 def _hd1910_velstand_rl():
     """VelStand's behaviour cloning from local HD-1910 teachers, never the XL330 ones on wandb.
 
-    HD1910_STAND_EXPERT is a StandUp-HD1910 checkpoint and HD1910_WALK_ANCHOR a Velocity-HD1910
-    one; without them, building the algorithm fails on the placeholder path.
+    HD1910_STAND_EXPERT is a StandUp-HD1910 checkpoint and HD1910_WALK_ANCHOR a walk one (Velocity- or
+    VelStand-HD1910, plain or -Robotd): distill.py loads each into a copy of VelStand's actor. Without
+    them, building the algorithm fails on the placeholder path. Both are read when this module is
+    imported.
     """
     rl = _hd1910_rl(MicroduckVelStandRlCfg, "velstand_hd1910")
     bc = rl.algorithm.bc_cfg
@@ -173,6 +176,14 @@ def _make_roulade_robotd_env_cfg(**kwargs):
     return _with_robotd_chain(make_microduck_roulade_env_cfg(**kwargs))
 
 
+def _make_standup_robotd_env_cfg(**kwargs):
+    return _with_robotd_chain(make_microduck_standup_env_cfg(**kwargs))
+
+
+def _make_velstand_robotd_env_cfg(**kwargs):
+    return _with_robotd_chain(make_microduck_velstand_env_cfg(**kwargs))
+
+
 # Pollen trains sit-stand in two stages: from scratch on the config of c832147, then resumed on that of
 # 77ffadf, the pinned one. 77ffadf's config is c832147's plus the seated fall-back hardening below, so
 # stage 1 is the pinned config without it.
@@ -209,16 +220,21 @@ _GC, _GC_BL = MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG, MICRODUCK_GROUNDCONTACT_
 _GC_ROBOTD = MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG
 _WALK_ROBOTD = MICRODUCK_WALK_ROBOTD_HD1910_ROBOT_CFG
 _AC, _AC_BL = MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG, MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG
+_AC_ROBOTD = MICRODUCK_ALLCOLLISIONS_ROBOTD_HD1910_ROBOT_CFG
 _GROUND_PICK_RL = _hd1910_rl(MicroduckGroundPickRlCfg, "ground_pick_hd1910")
 _KICK_RIGHT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_right_hd1910")
 _KICK_LEFT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_left_hd1910")
 _VELSTAND_RL = _hd1910_velstand_rl()
+# VelStand-Robotd: VelStand's rl cfg, teachers included, in an experiment of its own.
+_VELSTAND_ROBOTD_RL = _hd1910_rl(_VELSTAND_RL, "velstand_robotd_hd1910")
 _SITSTAND_ROBOTD_RL = _hd1910_rl(MicroduckSitStandRlCfg, "microduck_sitstand_robotd_hd1910")
 
 # (task id, env cfg factory, factory kwargs, rl cfg, robot, backlash robot)
 HD1910_SKILL_TASKS = (
     ("Mjlab-StandUp-Flat-MicroDuck-HD1910", make_microduck_standup_env_cfg, {},
      _hd1910_rl(MicroduckStandUpRlCfg, "microduck_stand_hd1910"), _GC, None),
+    ("Mjlab-StandUp-Flat-MicroDuck-HD1910-Robotd", _make_standup_robotd_env_cfg, {},
+     _hd1910_rl(MicroduckStandUpRlCfg, "microduck_stand_robotd_hd1910"), _GC_ROBOTD, None),
     ("Mjlab-SitStand-Flat-MicroDuck-HD1910", make_microduck_sitstand_env_cfg, {},
      _hd1910_rl(MicroduckSitStandRlCfg, "microduck_sitstand_hd1910"), _GC, None),
     ("Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd", _make_sitstand_stage1_robotd_env_cfg, {},
@@ -238,6 +254,8 @@ HD1910_SKILL_TASKS = (
     ("Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd", _make_velocity_robotd_env_cfg, {},
      _hd1910_rl(MicroduckRlCfg, "velocity_robotd_hd1910"), _WALK_ROBOTD, None),
     ("Mjlab-VelStand-Flat-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, _AC, None),
+    ("Mjlab-VelStand-Flat-MicroDuck-HD1910-Robotd", _make_velstand_robotd_env_cfg, {},
+     _VELSTAND_ROBOTD_RL, _AC_ROBOTD, None),
     ("Mjlab-VelStand-Flat-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, None, _AC_BL),
     ("Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {"rough": True},
      _VELSTAND_RL, None, _AC_BL),

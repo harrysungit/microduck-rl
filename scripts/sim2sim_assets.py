@@ -3,7 +3,7 @@
 The sim2sim runner (sim2sim.py) must not touch the training world, so its
 scenes are plain MJCF files built here from the robot description alone: the
 fork's robot MJCF (geometry, joints, meshes, sensors) with the HD-1910 mass
-assumption applied (hd1910/mass.py: 21 g servos, a 0.82 kg build), a floor and
+assumption applied (hd1910/mass.py: 21 g servos, weighed legs and total), a floor and
 a light. The XL330 position actuators stay as authored; the runner turns them
 into torque motors for its own servo model. Also writes a mass table.
 
@@ -84,8 +84,8 @@ def main() -> None:
     if args.table:
         t = tables["walk"]
         rows = ["# HD-1910 mass model of the sim2sim scenes", "",
-                "Robot MJCF with the HD-1910 mass assumption (21 g per servo housing instead of 18 g, the rest of a "
-                "0.82 kg build in trunk_base); the three scenes share it.", "",
+                "Robot MJCF with the HD-1910 mass model (21 g per servo housing instead of 18 g, legs of 128.7 g, "
+                "the rest of the weighed 825.2 g in trunk_base); the three scenes share it.", "",
                 "| body | XL330 model (g) | HD-1910 (g) | change (g) | COM before (mm) | COM after (mm) |",
                 "|---|---|---|---|---|---|"]
         for body, before in t["before"].items():

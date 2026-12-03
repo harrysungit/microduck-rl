@@ -19,6 +19,13 @@
   0.7 legs) over a 7.0–8.4 V battery. sim2sim's robotd levels (`L0-robotd`,
   `L3-robotd*`) run the same arithmetic, and every sit-stand report gives each
   transition's net turn.
+- `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd`: stage 1 of the
+  official two-stage sit-stand recipe, with robotd's chain. It is the Robotd
+  task without the seated fall-back hardening that Pollen added for stage 2
+  (the `neck_strain_leaned` reward, the `seated_head_jerk` and `seated_tip`
+  events and their curricula), as in Pollen's stage-1 config (c832147). It
+  shares the Robotd task's experiment, so stage 2 resumes from its last
+  checkpoint.
 - `scripts/sitstand_gate.py`: the sit-stand gate, on the training's physics
   with robotd's chain. Each posture command is an attempt; a fall or a
   broken scene stays in the denominator. The head must not hit the ground
@@ -50,6 +57,18 @@
   order, home pose or action scale.
 - Tests clear `MICRODUCK_RL_*` from the environment: under `env/activate.sh`
   the upstream-check test fetched its fixture into the shared review cache.
+- The HD-1910 mass model takes the masses weighed on our duck (2026-11-28,
+  metal servo horns fitted): 128.7 g per leg, 567.8 g for the head, trunk and
+  battery, 825.2 g in all (it was 0.82 kg, with 141.0 g legs). A leg keeps
+  its four 21 g servo housings and scales the rest of its mass and inertia;
+  the head and neck keep the model's 294.9 g, since how head and trunk split
+  was not weighed; `trunk_base` takes the rest, 272.9 g. Every HD-1910 robot
+  and task, and the sim2sim scenes, use it.
+- `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd` and
+  `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`: the walk and the forward roll
+  with robotd's chain over a 7.0–8.4 V battery, made as the Robotd sit-stand
+  is; everything else is the plain HD-1910 task's. The walk's robot is the
+  walk model on that battery.
 
 ## 0.1.0 (2026-11-06)
 

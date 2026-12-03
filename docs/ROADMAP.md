@@ -10,9 +10,9 @@ review of its full-motion videos.
 - [ ] **Identify the HD-1910 on a bench.** Done: our own BAM fit from logged
   servo trajectories replaces the borrowed one, and the five skills pass their
   contracts again with it.
-- [ ] **Weigh the robot.** Done: `TOTAL_MASS_KG` in
-  `actuators/hd1910/mass.py` is our scale reading, and the skills are
-  re-checked.
+- [ ] **Weigh the robot.** `actuators/hd1910/mass.py` holds our scale
+  readings: each leg and the whole robot (2026-11-28). Done: the skills are
+  re-checked on them.
 - [ ] **First stand and walk on the robot.** Done: the walk holds a zero
   command for a minute and follows 0.3 m/s forward on a flat floor, recorded
   on video, with the runtime's logs.

@@ -90,6 +90,8 @@ ROBOTD_VIN_RANGE = (7.0, 8.4)
 MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG = _robot(
     get_groundcontact_hd1910_spec, backlash=False, vin_range=ROBOTD_VIN_RANGE
 )
+# The walk robot on the same battery, for the walk with robotd's chain.
+MICRODUCK_WALK_ROBOTD_HD1910_ROBOT_CFG = _robot(get_walk_hd1910_spec, backlash=False, vin_range=ROBOTD_VIN_RANGE)
 # Every part colliding: VelStand.
 MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG = _robot(get_allcollisions_hd1910_spec, backlash=False)
 MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG = _robot(get_allcollisions_backlash_hd1910_spec, backlash=True)

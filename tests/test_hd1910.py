@@ -1,8 +1,10 @@
 """HD-1910 servo variant: parameters, mass model and task registration (CPU)."""
 
 import hashlib
-from dataclasses import fields
+import re
+from dataclasses import fields, replace
 
+import mujoco
 import numpy as np
 import pytest
 from bam.model import load_model
@@ -17,10 +19,14 @@ from microduck_rl.actuators.hd1910.actuator import (
     Hd1910BacklashActuatorCfg,
 )
 from microduck_rl.actuators.hd1910.mass import (
+    LEG_MASS_KG,
+    LEG_ROOTS,
     PAYLOAD_BODY,
     SERVO_DELTA_KG,
     TOTAL_MASS_KG,
+    XL330_HOUSING_KG,
     apply_hd1910_mass,
+    housing_inertia,
     servo_housings,
 )
 from microduck_rl.actuators.hd1910 import robot as hd1910_robot
@@ -32,7 +38,7 @@ from mjlab_microduck.robot.microduck_constants import (
     get_walk_backlash_spec,
     get_walk_spec,
 )
-from microduck_rl.tasks import HD1910_SKILL_TASKS, HD1910_TASKS
+from microduck_rl.tasks import HD1910_SKILL_TASKS, HD1910_TASKS, _without_seated_fallback_hardening
 
 TASK_IDS = [task_id for task_id, _, _ in HD1910_TASKS]
 
@@ -45,28 +51,116 @@ def test_params_load_with_feetech_control_law():
     assert type(load_model(str(PARAMS_JSON)).actuator).__name__ == "STS3215Actuator"
 
 
-@pytest.mark.parametrize("spec_fn", [get_walk_spec, get_walk_backlash_spec, get_standup_spec, get_backlash_spec,
-                                     get_allcollisions_spec, get_allcollisions_backlash_spec])
+SPEC_FNS = [get_walk_spec, get_walk_backlash_spec, get_standup_spec, get_backlash_spec,
+            get_allcollisions_spec, get_allcollisions_backlash_spec]
+HOUSING_KG = XL330_HOUSING_KG + SERVO_DELTA_KG
+
+
+def _below(model, root):
+    """Ids of ``root`` and every body below it."""
+    top, out = model.body(root).id, []
+    for b in range(1, model.nbody):
+        a = b
+        while a not in (0, top):
+            a = model.body_parentid[a]
+        if a == top:
+            out.append(b)
+    return out
+
+
+def _subtree_mass(model, root):
+    return model.body_mass[_below(model, root)].sum()
+
+
+def _rotation(quat):
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, quat)
+    return rot.reshape(3, 3)
+
+
+def _point(mass, r):
+    return mass * (r @ r * np.eye(3) - np.outer(r, r))
+
+
+def _inertia_at_origin(model, b):
+    """Body b's inertia about its frame's origin, in that frame."""
+    rot = _rotation(model.body_iquat[b])
+    return rot @ np.diag(model.body_inertia[b]) @ rot.T + _point(model.body_mass[b], model.body_ipos[b])
+
+
+def _housing_frames(model):
+    """Body id -> (centroid, rotation) of each XL330 housing, by its visual mesh geom."""
+    mesh = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_MESH, "xl330")
+    frames = {}
+    for g in range(model.ngeom):
+        if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and model.geom_dataid[g] == mesh \
+                and not model.geom_contype[g] and not model.geom_conaffinity[g]:
+            frames.setdefault(int(model.geom_bodyid[g]), []).append((model.geom_pos[g].copy(), _rotation(model.geom_quat[g])))
+    return frames
+
+
+@pytest.mark.parametrize("spec_fn", SPEC_FNS)
 def test_mass_model(spec_fn):
+    """21 g housings; legs, head and neck, trunk_base and the whole robot as weighed on 2026-11-28."""
+    assert (TOTAL_MASS_KG, LEG_MASS_KG, LEG_ROOTS) == (0.8252, 0.1287, ("yaw2roll", "bearing_roll"))
     base = spec_fn().compile()
     model = apply_hd1910_mass(spec_fn()).compile()
     assert model.body_mass.sum() == pytest.approx(TOTAL_MASS_KG, abs=1e-9)
 
     housings = servo_housings(spec_fn())
     assert sum(len(points) for points in housings.values()) == 15
-    servo_total = base.body_mass.sum() + SERVO_DELTA_KG * 15
-    for name, points in housings.items():
-        gained = model.body(name).mass[0] - base.body(name).mass[0]
-        expected = SERVO_DELTA_KG * len(points)
-        if name == PAYLOAD_BODY:
-            expected += TOTAL_MASS_KG - servo_total
-        assert gained == pytest.approx(expected, abs=1e-9), name
-    # Bodies without housings keep their mass and inertia.
-    for b in range(base.nbody):
-        name = base.body(b).name
-        if name not in housings:
-            assert model.body(name).mass[0] == base.body(name).mass[0]
-            np.testing.assert_allclose(model.body(name).inertia, base.body(name).inertia)
+    frames = _housing_frames(model)
+    for root in LEG_ROOTS:
+        assert _subtree_mass(model, root) == pytest.approx(LEG_MASS_KG, abs=1e-9), root
+        assert sum(len(frames.get(b, [])) for b in _below(model, root)) == 4, root
+    # Head and neck: the model's bodies, each housing 3 g heavier; nothing else changes.
+    for b in _below(model, "neck"):
+        name = model.body(b).name
+        gained = model.body_mass[b] - base.body_mass[b]
+        assert gained == pytest.approx(SERVO_DELTA_KG * len(housings.get(name, [])), abs=1e-12), name
+    assert _subtree_mass(model, "neck") == pytest.approx(0.2949, abs=1e-4)
+    trunk = model.body(PAYLOAD_BODY).mass[0]
+    assert trunk == pytest.approx(TOTAL_MASS_KG - 2 * LEG_MASS_KG - _subtree_mass(model, "neck"), abs=1e-9)
+    assert trunk == pytest.approx(0.2729, abs=1e-4)
+    assert len(housings[PAYLOAD_BODY]) == 2  # the hip-yaw servos stay on the trunk
+
+
+@pytest.mark.parametrize("spec_fn", SPEC_FNS)
+def test_legs_scale_all_but_their_housings(spec_fn):
+    """A leg body is its housings (18 g uniform solid + 3 g at the centroid) and s times the rest, one s per leg."""
+    before = apply_hd1910_mass(spec_fn(), leg_mass_kg=None).compile()
+    after = apply_hd1910_mass(spec_fn()).compile()
+    frames, solid = _housing_frames(before), housing_inertia(spec_fn())
+    assert solid.trace() > 0 and np.allclose(solid, solid.T)
+    legs = set()
+    for root in LEG_ROOTS:
+        leg = _below(before, root)
+        legs |= set(leg)
+        kept = HOUSING_KG * sum(len(frames.get(b, [])) for b in leg)
+        assert kept == pytest.approx(0.084, abs=1e-12)
+        s = (LEG_MASS_KG - kept) / (_subtree_mass(before, root) - kept)
+        assert s == pytest.approx(0.0447 / 0.0570, abs=2e-3)  # 57.0 g scaled to 44.7 g
+        for b in leg:
+            hs = frames.get(b, [])
+            h_mass = HOUSING_KG * len(hs)
+            h_first = HOUSING_KG * sum((p for p, _ in hs), np.zeros(3))
+            h_inertia = sum((r @ solid @ r.T + _point(HOUSING_KG, p) for p, r in hs), np.zeros((3, 3)))
+            m0, m1 = before.body_mass[b], after.body_mass[b]
+            assert m1 - h_mass == pytest.approx(s * (m0 - h_mass), abs=1e-12)
+            np.testing.assert_allclose(m1 * after.body_ipos[b] - h_first, s * (m0 * before.body_ipos[b] - h_first),
+                                       atol=1e-12)
+            np.testing.assert_allclose(_inertia_at_origin(after, b) - h_inertia,
+                                       s * (_inertia_at_origin(before, b) - h_inertia), atol=1e-12)
+            if not hs:
+                np.testing.assert_allclose(after.body_ipos[b], before.body_ipos[b], atol=1e-12)
+    # Outside the legs only trunk_base's mass and inertia change.
+    for b in range(1, before.nbody):
+        if b in legs:
+            continue
+        np.testing.assert_allclose(after.body_ipos[b], before.body_ipos[b], atol=1e-12)
+        if before.body(b).name != PAYLOAD_BODY:
+            assert after.body_mass[b] == before.body_mass[b]
+            np.testing.assert_allclose(after.body_inertia[b], before.body_inertia[b])
 
 
 def test_mass_model_moves_com_toward_housings():
@@ -74,7 +168,7 @@ def test_mass_model_moves_com_toward_housings():
     housings = servo_housings(spec)
     before = {name: np.array(spec.body(name).ipos) for name in housings}
     servo_total = get_walk_spec().compile().body_mass.sum() + SERVO_DELTA_KG * 15
-    apply_hd1910_mass(spec, total_mass_kg=servo_total)  # no payload: housings only
+    apply_hd1910_mass(spec, total_mass_kg=servo_total, leg_mass_kg=None)  # no payload, no weighing: housings only
     for name, points in housings.items():
         centroid = np.mean(points, axis=0)
         after = np.array(spec.body(name).ipos)
@@ -84,6 +178,11 @@ def test_mass_model_moves_com_toward_housings():
 def test_mass_model_rejects_a_lighter_total():
     with pytest.raises(ValueError):
         apply_hd1910_mass(get_walk_spec(), total_mass_kg=0.75)
+
+
+def test_mass_model_rejects_a_leg_no_heavier_than_its_housings():
+    with pytest.raises(ValueError, match="housings"):
+        apply_hd1910_mass(get_walk_spec(), leg_mass_kg=0.084)
 
 
 @pytest.mark.parametrize("task_id", TASK_IDS)
@@ -134,22 +233,85 @@ def test_skill_task_runs_on_the_hd1910_robot(task_id):
 
 
 ROBOTD_SITSTAND, SITSTAND = "Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd", "Mjlab-SitStand-Flat-MicroDuck-HD1910"
+# (Robotd task, the plain HD-1910 task it is made from, the Robotd task's experiment)
+ROBOTD_PAIRS = [
+    (ROBOTD_SITSTAND, SITSTAND, "microduck_sitstand_robotd_hd1910"),
+    ("Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd", "Mjlab-Velocity-Flat-MicroDuck-HD1910", "velocity_robotd_hd1910"),
+    ("Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd", "Mjlab-Roulade-Flat-MicroDuck-HD1910", "microduck_roulade_robotd_hd1910"),
+]
+
+
+def _masked(cfg):
+    """repr without addresses: the terrain's default spec_fn is a new lambda in every env cfg."""
+    return re.sub(" at 0x[0-9a-f]+", "", repr(cfg))
 
 
 @pytest.mark.parametrize("play", [False, True])
-def test_robotd_sitstand_changes_only_the_target_chain_and_the_battery(play):
-    new, old = load_env_cfg(ROBOTD_SITSTAND, play=play), load_env_cfg(SITSTAND, play=play)
+@pytest.mark.parametrize(("robotd_id", "plain_id", "experiment"), ROBOTD_PAIRS)
+def test_robotd_task_changes_only_the_target_chain_and_the_battery(robotd_id, plain_id, experiment, play):
+    assert robotd_id in list_tasks()
+    new, old = load_env_cfg(robotd_id, play=play), load_env_cfg(plain_id, play=play)
     a_new, a_old = new.actions["joint_pos"], old.actions["joint_pos"]
     assert type(a_old) is JointPositionActionCfg and type(a_new) is RobotdJointPositionActionCfg
     assert all(getattr(a_new, f.name) == getattr(a_old, f.name) for f in fields(a_old))
     assert (a_new.voltage_adapt, a_new.nominal_voltage, a_new.head_lowpass, a_new.legs_lowpass) == (True, 7.4, 0.5, 0.7)
-    (s_new,), (s_old,) = (c.scene.entities["robot"].articulation.actuators for c in (new, old))
+    assert list(new.actions) == list(old.actions) == ["joint_pos"]
+    r_new, r_old = new.scene.entities["robot"], old.scene.entities["robot"]
+    (s_new,), (s_old,) = r_new.articulation.actuators, r_old.articulation.actuators
+    assert type(s_new) is type(s_old)
     assert s_old.vin_range == (7.4, 8.0) and s_new.vin_range == (7.0, 8.4)
     assert {**vars(s_new), "vin_range": None} == {**vars(s_old), "vin_range": None}  # P 5 and the rest unchanged
-    assert new.scene.entities["robot"].spec_fn is old.scene.entities["robot"].spec_fn
-    for part in ("observations", "rewards", "commands", "events", "terminations", "curriculum"):
-        assert repr(getattr(new, part)) == repr(getattr(old, part)), part
-    assert load_rl_cfg(ROBOTD_SITSTAND).experiment_name == "microduck_sitstand_robotd_hd1910"
+    assert r_new.spec_fn is r_old.spec_fn
+    assert _masked(replace(r_new, articulation=replace(r_new.articulation, actuators=()))) == \
+        _masked(replace(r_old, articulation=replace(r_old.articulation, actuators=())))
+    assert _masked(replace(new.scene, entities={**new.scene.entities, "robot": None})) == \
+        _masked(replace(old.scene, entities={**old.scene.entities, "robot": None}))
+    for f in fields(new):  # rewards, events, curricula, commands, observations, terminations, sim, ...
+        if f.name not in ("actions", "scene"):
+            assert _masked(getattr(new, f.name)) == _masked(getattr(old, f.name)), f.name
+    assert load_rl_cfg(robotd_id) == replace(load_rl_cfg(plain_id), experiment_name=experiment, run_name=experiment)
+
+
+STAGE1_SITSTAND = "Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd"
+# What Pollen's 77ffadf added to the sit-stand config of c832147, stage 1 of the official recipe.
+HARDENING = {"rewards": ["neck_strain_leaned"], "events": ["seated_head_jerk", "seated_tip"],
+             "curriculum": ["seated_head_jerk_prob", "seated_tip_range"]}
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_sitstand_stage1_is_the_robotd_task_without_the_seated_fallback_hardening(play):
+    assert STAGE1_SITSTAND in list_tasks()
+    stage1, stage2 = load_env_cfg(STAGE1_SITSTAND, play=play), load_env_cfg(ROBOTD_SITSTAND, play=play)
+    for f in fields(stage2):
+        one, two = getattr(stage1, f.name), getattr(stage2, f.name)
+        if f.name not in HARDENING:
+            # the terrain's default spec_fn is a new lambda in every env cfg: mask addresses
+            assert re.sub(" at 0x[0-9a-f]+", "", repr(one)) == re.sub(" at 0x[0-9a-f]+", "", repr(two)), f.name
+            continue
+        assert all(name in two for name in HARDENING[f.name]), f.name  # the Robotd task keeps them
+        assert list(one) == [name for name in two if name not in HARDENING[f.name]], f.name
+        assert all(repr(one[name]) == repr(two[name]) for name in one), f.name
+    action = stage1.actions["joint_pos"]
+    assert type(action) is RobotdJointPositionActionCfg
+    assert (action.voltage_adapt, action.nominal_voltage, action.head_lowpass, action.legs_lowpass) == (True, 7.4, 0.5, 0.7)
+    assert stage1.scene.entities["robot"].spec_fn is stage2.scene.entities["robot"].spec_fn
+    (actuator,) = stage1.scene.entities["robot"].articulation.actuators
+    assert actuator.vin_range == (7.0, 8.4)
+
+
+def test_sitstand_stage1_resumes_into_the_robotd_task():
+    assert load_rl_cfg(STAGE1_SITSTAND) == load_rl_cfg(ROBOTD_SITSTAND)
+    assert load_rl_cfg(STAGE1_SITSTAND).experiment_name == "microduck_sitstand_robotd_hd1910"
+
+
+def test_sitstand_stage1_cut_fails_without_the_hardening():
+    cfg = load_env_cfg(ROBOTD_SITSTAND)
+    del cfg.events["seated_tip"]
+    with pytest.raises(KeyError, match=r"events\.seated_tip"):
+        _without_seated_fallback_hardening(cfg)
+    assert "neck_strain_leaned" in cfg.rewards and "seated_head_jerk" in cfg.events  # nothing taken out
+    with pytest.raises(KeyError, match="neck_strain_leaned"):
+        _without_seated_fallback_hardening(load_env_cfg(STAGE1_SITSTAND))
 
 
 def test_velstand_hd1910_never_downloads_xl330_teachers():
@@ -162,13 +324,20 @@ def test_two_stage_pairs_share_an_experiment():
     for first, second in (("Mjlab-GroundPick-Flat-MicroDuck-HD1910", "Mjlab-GroundPick-Flat-Backlash-MicroDuck-HD1910"),
                           ("Mjlab-BallKickLeft-Flat-MicroDuck-HD1910", "Mjlab-BallKickLeft-Flat-Backlash-MicroDuck-HD1910"),
                           ("Mjlab-VelStand-Flat-MicroDuck-HD1910", "Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910"),
-                          ("Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Flat-Backlash-MicroDuck-HD1910")):
+                          ("Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Flat-Backlash-MicroDuck-HD1910"),
+                          ("Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd", "Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd")):
         assert load_rl_cfg(first).experiment_name == load_rl_cfg(second).experiment_name
 
 
 @pytest.mark.parametrize("name", [n for n in dir(hd1910_robot) if n.startswith("MICRODUCK_") and n.endswith("_ROBOT_CFG")])
 def test_every_hd1910_robot_has_the_build_mass(name):
     cfg = getattr(hd1910_robot, name)
-    assert cfg.spec_fn().compile().body_mass.sum() == pytest.approx(TOTAL_MASS_KG, abs=1e-9)
+    model = cfg.spec_fn().compile()
+    assert model.body_mass.sum() == pytest.approx(TOTAL_MASS_KG, abs=1e-9)
+    # As weighed on 2026-11-28, within 0.1 g: legs 128.7 g, trunk 272.9 g, head and neck as modelled.
+    for root, grams in (("yaw2roll", 128.7), ("bearing_roll", 128.7), ("neck", 294.9)):
+        assert 1e3 * _subtree_mass(model, root) == pytest.approx(grams, abs=0.1), root
+    assert 1e3 * model.body(PAYLOAD_BODY).mass[0] == pytest.approx(272.9, abs=0.1)
+    assert 1e3 * model.body_mass.sum() == pytest.approx(825.2, abs=0.1)
     (actuator,) = cfg.articulation.actuators
     assert type(actuator) is (Hd1910BacklashActuatorCfg if "BACKLASH" in name else Hd1910ActuatorCfg)

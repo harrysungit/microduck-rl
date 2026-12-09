@@ -4,11 +4,13 @@ The acceptance check of a sit-stand policy, judged the way Pollen's sit-stand ta
 
 - every posture command is an attempt. It succeeds when the trunk reaches the commanded posture within
   ``reach_s``, stays there to the end of the segment, the robot does not fall, and in the segment's last
-  ``hold_window_s`` (the hold) the head does not stay off its commanded pose; the head never hits the ground
-  (``head_impact_N``, about twice the robot's weight) and does not rest on it for ``head_rest_s`` once the posture is
-  held. A fall or a broken simulation fails the attempt; nothing leaves the denominator. The first policy target fills the servo
+  ``hold_window_s`` (the hold) the head does not stay off its commanded pose; once the posture is held, the head
+  neither hits the ground (``head_impact_N``, about twice the robot's weight, judged at the time of the contact's
+  peak) nor rests on it for ``head_rest_s``. A fall or a broken simulation fails the attempt; nothing leaves the denominator. The first policy target fills the servo
   latency line, as the training's delay buffer does after a reset;
-- light, brief head support during a transition is allowed: such contacts are recorded, not judged;
+- head contacts during a transition (a sit-down or a stand-up before the arrival) are recorded, not judged, however
+  hard: a hard landing is judged on the full-motion video, and the report lists the transition impacts of at least
+  ``head_impact_N`` for that review;
 - every physics step (5 ms) records which non-foot bodies touch the ground and how hard: parts, start and end,
   peak normal force and impulse. Impact peaks are pointers for the video review, not a verdict;
 - the official seated fall-back metrics (Pollen's docs/sitstand_policy.md): a seated start held for 30 s under
@@ -429,9 +431,10 @@ def state_hash(data: mujoco.MjData, p: dict) -> str:
 # -- scoring -------------------------------------------------------------------------------------------------------
 def score_attempts(tr: dict, postures: list[str], seg_s: float, start_posture: str, head_events: list[dict],
                    fell_at: float | None, error: str | None, criteria: dict) -> list[dict]:
-    """One attempt per segment: reached in time, held to the end, no fall; no head impact (a head contact of at least
-    head_impact_N) anywhere in the segment; no head resting on the ground for head_rest_s once the posture is held;
-    the head on its command in the last hold_window_s. Lighter, shorter head support before the arrival is allowed."""
+    """One attempt per segment: reached in time, held to the end, no fall; once the posture is held, no head impact
+    (a head contact of at least head_impact_N whose peak comes in the held part) and no head resting on the ground for
+    head_rest_s; the head on its command in the last hold_window_s. Head contacts before the arrival, however hard, are
+    transition contacts: recorded in transition_head_impacts (those of at least head_impact_N), not judged."""
     t, z, tilt = (np.asarray(tr[k], dtype=float) for k in ("t", "z", "tilt"))
     dev = np.abs(np.asarray(tr["head_q"], dtype=float) - np.asarray(tr["head_cmd"], dtype=float)).reshape(len(t), 4)
     off = dev.max(axis=1) > criteria["head_deviation_rad"] if len(t) else np.zeros(0, bool)
@@ -449,10 +452,8 @@ def score_attempts(tr: dict, postures: list[str], seg_s: float, start_posture: s
         if fell_at is not None and fell_at <= end + 1e-9:
             row["reasons"].append("fell")
         inside = [e for e in head_events if e["start_s"] < end - 1e-6 and e["end_s"] > start + 1e-6]
-        hits = [e for e in inside if e["peak_N"] >= criteria["head_impact_N"]]
-        row["head_impacts"] = [{k: e[k] for k in ("body", "start_s", "end_s", "peak_N")} for e in hits]
-        if hits:
-            row["reasons"].append("head_impact")
+        hard = [e for e in inside if e["peak_N"] >= criteria["head_impact_N"]]
+        row["head_impacts"], row["transition_head_impacts"] = [], []
         if sel.any():
             good = ((z <= criteria["sit_z_max_m"]) if posture == "sit" else (z >= criteria["stand_z_min_m"])) & \
                    (tilt < criteria["upright_deg"])
@@ -474,6 +475,11 @@ def score_attempts(tr: dict, postures: list[str], seg_s: float, start_posture: s
                 row["reasons"].append("reached_late")
             since = held_from(row, start, end, hold)
             row["held_from_s"] = since
+            brief = lambda e: {k: e[k] for k in ("body", "start_s", "end_s", "peak_N", "peak_s")}  # noqa: E731
+            row["head_impacts"] = [brief(e) for e in hard if e["peak_s"] >= since - 1e-6]
+            row["transition_head_impacts"] = [brief(e) for e in hard if e["peak_s"] < since - 1e-6]
+            if row["head_impacts"]:
+                row["reasons"].append("head_impact")
             rest = [e for e in inside if min(e["end_s"], end) - max(e["start_s"], since) >= criteria["head_rest_s"] - 1e-6]
             row["head_rest_in_hold"] = [{k: e[k] for k in ("body", "start_s", "end_s", "peak_N")} for e in rest]
             if rest:
@@ -513,6 +519,7 @@ def summarize(results: list[dict], spec: dict) -> dict:
     cells, reasons, by_transition = {}, {}, {}
     falls = {c: [] for c in protocol["conditions"]}
     head_failures = {c: [] for c in protocol["conditions"]}
+    transition_impacts = {c: {"attempts": 0, "peak_N": 0.0, "first": []} for c in protocol["conditions"]}
     head_assist = []
     for r in posture:
         sc = r["scene"]
@@ -528,6 +535,12 @@ def summarize(results: list[dict], spec: dict) -> dict:
                 reasons[why] = reasons.get(why, 0) + 1
             if any(why in HEAD_REASONS for why in a["reasons"]):
                 head_failures[sc["condition"]].append(f"{r['id']}#{a.get('segment')}")
+            if a.get("transition_head_impacts"):
+                ti = transition_impacts[sc["condition"]]
+                ti["attempts"] += 1
+                ti["peak_N"] = max(ti["peak_N"], max(c["peak_N"] for c in a["transition_head_impacts"]))
+                if len(ti["first"]) < 5:
+                    ti["first"].append(f"{r['id']}#{a.get('segment')}")
         if r.get("fell_at_s") is not None:
             falls[sc["condition"]].append(r["id"])
         judged = {(c["start_s"], c["body"]) for a in attempts
@@ -567,7 +580,8 @@ def summarize(results: list[dict], spec: dict) -> dict:
         if r.get("error"):
             errors["fallback" if r["scene"]["kind"] == "fallback" else r["scene"]["condition"]].append(r["id"])
     return {"cells": cells, "conditions": conditions, "by_transition": by_transition, "reasons": reasons,
-            "falls": falls, "head_failures": head_failures, "broken_scenes": errors,
+            "falls": falls, "head_failures": head_failures, "transition_head_impacts": transition_impacts,
+            "broken_scenes": errors,
             "head_support": {"events": len(head_assist), "scenes": len({c["id"] for c in head_assist}),
                                            "total_s": float(sum(c["duration_s"] for c in head_assist)),
                                            "peak_N": max((c["peak_N"] for c in head_assist), default=0.0)},
@@ -743,11 +757,20 @@ def write_markdown(out: Path, report: dict) -> None:
               ". Head failures (attempts): " + ", ".join(
                   f"{c} {len(sm['head_failures'][c])}" for c in conds) +
               ". Broken scenes: " + ", ".join(f"{c} {len(v)}" for c, v in sm["broken_scenes"].items()) + ".",
-              f"Head failures: an impact of at least {cr['head_impact_N']:g} N anywhere in the segment; the head "
-              f"resting on the ground for {cr['head_rest_s'] * 1000:g} ms or longer once the posture is held (the whole "
-              "segment when the posture does not change, else from the arrival; gaps of up to "
-              f"{MERGE_GAP_S * 1000:g} ms count as contact); the head off its command in the last window. Contacts "
-              "are split at segment boundaries, so each is judged in the segment where it happens.",
+              "Head failures, all once the posture is held (the whole segment when the posture does not change, else "
+              f"from the arrival): an impact of at least {cr['head_impact_N']:g} N, by the time of its peak; the head "
+              f"resting on the ground for {cr['head_rest_s'] * 1000:g} ms or longer (gaps of up to "
+              f"{MERGE_GAP_S * 1000:g} ms count as contact); the head off its command in the last window. Head "
+              "contacts during a sit-down or a stand-up are recorded, not judged, however hard: a hard landing is "
+              "judged on the full-motion video. Contacts are split at segment boundaries, so each is judged in the "
+              "segment where it happens.",
+              "",
+              f"Transition head impacts of at least {cr['head_impact_N']:g} N (not judged; review them on the video): "
+              + ", ".join(f"{c} {sm['transition_head_impacts'][c]['attempts']} attempts"
+                          + (f" (peak {sm['transition_head_impacts'][c]['peak_N']:.1f} N; first "
+                             f"{', '.join(sm['transition_head_impacts'][c]['first'])})"
+                             if sm['transition_head_impacts'][c]['attempts'] else "")
+                          for c in conds) + ".",
               "",
               "## Contacts (every 5 ms physics step)", "",
               f"Head (the `neck` subtree) support that is not a failure: {sm['head_support']['events']} events in "

@@ -112,16 +112,23 @@ def test_a_head_off_its_command_in_the_hold_window_fails_above_the_share():
     assert bad[0]["head_max_dev_rad"] == pytest.approx(0.3)
 
 
-def head(start, end, peak):
-    return {"body": "jaw_soft", "head": True, "start_s": start, "end_s": end, "peak_N": peak}
+def head(start, end, peak, peak_s=None):
+    return {"body": "jaw_soft", "head": True, "start_s": start, "end_s": end, "peak_N": peak,
+            "peak_s": start if peak_s is None else peak_s}
 
 
-def test_light_support_passes_an_impact_fails_and_a_head_resting_once_held_fails():
+def test_transition_contacts_are_recorded_an_impact_once_held_fails_and_a_head_resting_once_held_fails():
     assert (CRIT["head_impact_N"], CRIT["head_rest_s"]) == (16.0, 0.05)
     tr = make_traces(["sit", "stand"], sit_then_stand())  # sits at 1.0 s
     assert all(x["success"] for x in score(tr, head_events=[head(0.5, 0.9, 8.0)]))  # light support on the way down
-    a = score(tr, head_events=[head(0.9, 1.0, 64.0)])  # the chin lands with the body: an impact
-    assert a[0]["reasons"] == ["head_impact"] and a[0]["head_impacts"][0]["peak_N"] == 64.0 and a[1]["success"]
+    a = score(tr, head_events=[head(0.9, 1.0, 64.0)])  # the chin lands with the body: recorded, left to the video
+    assert a[0]["success"] and a[0]["head_impacts"] == [] and a[1]["success"]
+    assert a[0]["transition_head_impacts"][0]["peak_N"] == 64.0
+    a = score(tr, head_events=[head(0.95, 1.03, 64.0, peak_s=1.02)])  # the peak comes after the arrival: judged
+    assert a[0]["reasons"] == ["head_impact"] and a[0]["head_impacts"][0]["peak_N"] == 64.0
+    a = score(tr, head_events=[head(3.0, 3.02, 20.0)])  # a 20 ms knock while seated
+    assert a[0]["reasons"] == ["head_impact"] and a[0]["transition_head_impacts"] == []
+    assert score(tr, head_events=[head(3.0, 3.02, 15.9)])[0]["success"]  # below 16 N and shorter than 50 ms
     assert score(tr, head_events=[head(0.95, 1.04, 8.0)])[0]["success"]  # 40 ms past the arrival: still support
     a = score(tr, head_events=[head(4.5, 4.55, 0.5)])  # 50 ms resting while seated
     assert a[0]["reasons"] == ["head_rest_in_hold"] and a[0]["head_rest_in_hold"][0]["body"] == "jaw_soft"
@@ -177,9 +184,8 @@ def test_a_segment_boundary_splits_a_contact_and_each_part_is_judged_where_it_ha
     tr["z"] = np.where(tr["t"] <= 6.0, 0.06, tr["z"])  # still sitting until the stand-up
     a = g.score_attempts(tr, ["sit", "stand"], 6.0, "stand", [first, second], None, None, CRIT)
     assert "head_impact" in a[0]["reasons"] and a[1]["success"]  # the 7 N after the boundary is support
-    # a contact that crosses the boundary unsplit (as before) would fail both segments on its 36 N peak
-    whole = dict(first, end_s=6.1)
-    assert "head_impact" in g.score_attempts(tr, ["sit", "stand"], 6.0, "stand", [whole], None, None, CRIT)[1]["reasons"]
+    # the 36 N peak comes in the sit's held part; in the stand-up it would be a transition contact, recorded only
+    assert a[1]["transition_head_impacts"] == []
 
 
 BOX = """
@@ -550,8 +556,10 @@ def test_contact_times_on_the_control_clock_and_boundaries_do_not_count():
     assert a[1]["reasons"] == ["head_rest_in_hold"]  # the second segment holds the sit from 6.0 s
     exactly = g.score_attempts(tr, ["sit", "sit"], 6.0, "stand", [head(1.0, 1.05, 9.0)], None, None, CRIT)
     assert exactly[0]["reasons"] == ["head_rest_in_hold"]  # 50 ms counts
-    at_limit = g.score_attempts(tr, ["sit", "sit"], 6.0, "stand", [head(0.5, 0.6, 16.0)], None, None, CRIT)
-    assert at_limit[0]["reasons"] == ["head_impact"]  # 16 N counts
+    at_limit = g.score_attempts(tr, ["sit", "sit"], 6.0, "stand", [head(3.0, 3.01, 16.0)], None, None, CRIT)
+    assert at_limit[0]["reasons"] == ["head_impact"]  # 16 N counts once held
+    on_the_way = g.score_attempts(tr, ["sit", "sit"], 6.0, "stand", [head(0.5, 0.6, 16.0)], None, None, CRIT)
+    assert on_the_way[0]["success"] and on_the_way[0]["transition_head_impacts"][0]["peak_N"] == 16.0
 
 
 def test_neck_subtree_follows_parent_links(assets):
@@ -572,11 +580,14 @@ def test_the_gate_does_not_import_the_training_code():
 def test_summary_and_report_from_scene_results(tmp_path):
     spec = copy.deepcopy(SPEC)
     ok = {"success": True, "reasons": [], "transition": "sit-down", "segment": 0}
+    landed = dict(ok, transition_head_impacts=[{"body": "jaw_soft", "start_s": 0.9, "end_s": 1.0, "peak_N": 64.0,
+                                                "peak_s": 0.9}])
     bad = {"success": False, "reasons": ["head_rest_in_hold"], "transition": "hold", "segment": 1,
            "head_rest_in_hold": [{"body": "jaw_soft", "start_s": 11.0, "end_s": 11.2, "peak_N": 1.0}]}
     results = []
     for s in g.posture_scenes(spec["protocol"]):
-        attempts = [dict(ok)] * 3 + [dict(bad) if s.seed == 0 and s.scenario == "sit_hold" else dict(ok)]
+        attempts = [dict(landed) if s.seed == 1 and s.scenario == "stand_cycle" else dict(ok)] + [dict(ok)] * 2 + \
+                   [dict(bad) if s.seed == 0 and s.scenario == "sit_hold" else dict(ok)]
         contacts = [{"body": "jaw_soft", "head": True, "start_s": 11.0, "end_s": 11.2, "duration_s": 0.2,
                      "peak_N": 1.0, "impulse_Ns": 0.1}] if s.seed == 0 and s.scenario == "sit_hold" else []
         standing = s.scenario == "stand_hold"  # a scenario without any non-foot contact has no impact peak
@@ -593,6 +604,9 @@ def test_summary_and_report_from_scene_results(tmp_path):
     # sit_hold seed 0 at two voltages, in each condition
     assert {c: len(v) for c, v in sm["head_failures"].items()} == {"nominal": 2, "disturbed": 2}
     assert sm["head_support"]["events"] == 0  # the only head contacts were failures
+    # stand_cycle seed 1 at two voltages: recorded, not judged
+    assert {c: v["attempts"] for c, v in sm["transition_head_impacts"].items()} == {"nominal": 2, "disturbed": 2}
+    assert sm["transition_head_impacts"]["nominal"]["peak_N"] == 64.0
     fb = sm["fallback"]["head_jerks"]
     assert fb["time_leaned_back"] == pytest.approx(0.1) and fb["leaned_at_end"] == pytest.approx(0.5)
     assert fb["neck_tau_while_leaned_Nm"] == pytest.approx(0.05)
@@ -610,6 +624,7 @@ def test_summary_and_report_from_scene_results(tmp_path):
     assert "Stage automatic check: FAILED" in text and "| sit_hold |" in text
     assert "| stand_hold | 0.0 | 0.0 | - |" in text
     assert "Falls (scenes): nominal 0, disturbed 0" in text and "Thresholds: nominal 98%, disturbed 80%" in text
+    assert "Transition head impacts of at least 16 N (not judged; review them on the video): nominal 2 attempts" in text
 
 
 # -- noise check -----------------------------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "about": "Protocol and criteria of scripts/sitstand_gate.py. The report records this file's sha256; change it only on purpose, and say why in the commit.",
   "protocol": {
     "physics": "training-equivalent: ground-contact collision model, 5 ms step, solver 30/50, joint speeds one step late, true trunk state; robotd's target chain",

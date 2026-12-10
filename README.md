@@ -51,7 +51,7 @@ The Roulade trains but does not pass its contract; see the
 
 ## Tasks
 
-19 HD-1910 tasks. Fifteen are the official tasks on the HD-1910 robot:
+20 HD-1910 tasks. Fifteen are the official tasks on the HD-1910 robot:
 
 - `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`, `Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
@@ -69,6 +69,10 @@ low-pass) and a 7.0–8.4 V battery; see
   fall-back hardening of stage 2 and shares its experiment
 - `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`: the walk
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`: the forward roll
+
+One has gear play on the two neck servos only (`neck_pitch`, `head_pitch`),
+for a duck whose hip servos have metal horns:
+`Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910`.
 
 Backlash variants use the dense Jacobian: with 34 DOFs, MuJoCo Warp would pick
 its sparse path, which is slower here. VelStand's behaviour cloning takes its

@@ -107,6 +107,7 @@ import os as _os
 from microduck_rl.actuators.hd1910.robot import (
     MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG,
     MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG,
+    MICRODUCK_ALLCOLLISIONS_NECK_BACKLASH_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_BACKLASH_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG,
     MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG,
@@ -209,6 +210,7 @@ _GC, _GC_BL = MICRODUCK_GROUNDCONTACT_HD1910_ROBOT_CFG, MICRODUCK_GROUNDCONTACT_
 _GC_ROBOTD = MICRODUCK_GROUNDCONTACT_ROBOTD_HD1910_ROBOT_CFG
 _WALK_ROBOTD = MICRODUCK_WALK_ROBOTD_HD1910_ROBOT_CFG
 _AC, _AC_BL = MICRODUCK_ALLCOLLISIONS_HD1910_ROBOT_CFG, MICRODUCK_ALLCOLLISIONS_BACKLASH_HD1910_ROBOT_CFG
+_AC_NECK_BL = MICRODUCK_ALLCOLLISIONS_NECK_BACKLASH_HD1910_ROBOT_CFG
 _GROUND_PICK_RL = _hd1910_rl(MicroduckGroundPickRlCfg, "ground_pick_hd1910")
 _KICK_RIGHT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_right_hd1910")
 _KICK_LEFT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_left_hd1910")
@@ -239,6 +241,9 @@ HD1910_SKILL_TASKS = (
      _hd1910_rl(MicroduckRlCfg, "velocity_robotd_hd1910"), _WALK_ROBOTD, None),
     ("Mjlab-VelStand-Flat-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, _AC, None),
     ("Mjlab-VelStand-Flat-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, None, _AC_BL),
+    # The flat VelStand with play on the two neck servos only (robot.NECK_BACKLASH_JOINTS).
+    ("Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, None,
+     _AC_NECK_BL),
     ("Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {"rough": True},
      _VELSTAND_RL, None, _AC_BL),
 )

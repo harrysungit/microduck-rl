@@ -36,7 +36,7 @@ Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs
 
 ## 任务
 
-19 个 HD-1910 任务。其中 15 个是官方任务换上 HD-1910 机器人：
+20 个 HD-1910 任务。其中 15 个是官方任务换上 HD-1910 机器人：
 
 - `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
 - `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`、`Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
@@ -52,6 +52,9 @@ Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs
   Pollen 坐站配方的两段；第一段没有第二段的坐姿后仰加固，与第二段共用 experiment
 - `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`：走路
 - `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`：前滚翻
+
+还有 1 个只给颈部两个舵机（`neck_pitch`、`head_pitch`）加齿隙，用于髋部舵机已换金属舵盘的鸭子：
+`Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910`。
 
 带齿隙的版本用稠密雅可比：34 个自由度时 MuJoCo Warp 会选稀疏路径，在这里更慢。VelStand 的行为克隆
 从本地 HD-1910 检查点取老师（`HD1910_STAND_EXPERT`、`HD1910_WALK_ANCHOR`）。

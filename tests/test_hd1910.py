@@ -414,3 +414,35 @@ def test_neck_backlash_velstand_is_the_flat_velstand_with_neck_play(play):
                 assert _masked(terms[name]) == _masked(flat_terms[name]), (group, name)
     # Same experiment and teachers as the flat VelStand: a warm start or resume finds the same runs.
     assert _masked(load_rl_cfg(NECK_BACKLASH)) == _masked(load_rl_cfg("Mjlab-VelStand-Flat-MicroDuck-HD1910"))
+
+
+NECK_BACKLASH_MIRROR = "Mjlab-VelStand-Flat-NeckBacklash-Mirror-MicroDuck-HD1910"
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_neck_backlash_mirror_velstand_is_the_neck_backlash_one_with_the_mirror_loss(play):
+    from mjlab_microduck.tasks.symmetry import SYMMETRY_CFG
+
+    assert _masked(load_env_cfg(NECK_BACKLASH_MIRROR, play=play)) == _masked(load_env_cfg(NECK_BACKLASH, play=play))
+    rl, base = load_rl_cfg(NECK_BACKLASH_MIRROR), load_rl_cfg(NECK_BACKLASH)
+    assert base.algorithm.symmetry_cfg is None
+    assert rl.algorithm.symmetry_cfg == SYMMETRY_CFG
+    assert rl.algorithm.symmetry_cfg["use_mirror_loss"] and not rl.algorithm.symmetry_cfg["use_data_augmentation"]
+    assert rl.algorithm.symmetry_cfg["mirror_loss_coeff"] == 0.5
+    # Same experiment and teachers: a warm start and the anchor find the same runs.
+    assert _masked(replace(rl, algorithm=replace(rl.algorithm, symmetry_cfg=None))) == _masked(base)
+
+
+def test_upstream_mirror_maps_the_observation_and_the_actions_back_onto_themselves():
+    import torch
+    from tensordict import TensorDict
+    from mjlab_microduck.tasks.symmetry import microduck_vel_symmetry
+
+    g = torch.Generator().manual_seed(0)
+    actor, critic, act = (torch.randn(16, n, generator=g) for n in (61, 7, 14))
+    once, act_once = microduck_vel_symmetry(None, TensorDict({"actor": actor, "critic": critic}, batch_size=[16]), act)
+    assert torch.equal(once["actor"][:16], actor) and torch.equal(act_once[:16], act)
+    assert not torch.equal(once["actor"][16:], actor) and not torch.equal(act_once[16:], act)
+    twice, act_twice = microduck_vel_symmetry(
+        None, TensorDict({"actor": once["actor"][16:], "critic": critic}, batch_size=[16]), act_once[16:])
+    assert torch.equal(twice["actor"][16:], actor) and torch.equal(act_twice[16:], act)

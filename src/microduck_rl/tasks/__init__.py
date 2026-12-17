@@ -46,6 +46,7 @@ from mjlab_microduck.tasks import (
     make_microduck_velstand_env_cfg,
 )
 from mjlab_microduck.tasks.backlash import make_backlash_variant
+from mjlab_microduck.tasks.symmetry import SYMMETRY_CFG
 
 # Feetech HD-1910 servo variant: the walk robot with the HD-1910
 # actuator and mass model; rewards, randomization and curricula as the XL330
@@ -144,6 +145,17 @@ def _hd1910_velstand_rl():
     return rl
 
 
+def _hd1910_velstand_mirror_rl():
+    """_hd1910_velstand_rl() with the upstream left-right mirror loss on.
+
+    mjlab_microduck.tasks.symmetry mirrors the 61-D actor observation and the 14 joint actions;
+    SYMMETRY_CFG adds its mirror loss (coefficient 0.5, no data augmentation) to every PPO update.
+    The experiment name and both teachers stay _hd1910_velstand_rl()'s.
+    """
+    rl = _hd1910_velstand_rl()
+    return _replace(rl, algorithm=_replace(rl.algorithm, symmetry_cfg=dict(SYMMETRY_CFG)))
+
+
 def _with_robotd_chain(cfg):
     """An official env cfg whose joint targets go through robotd's deployment chain (actions/robotd.py).
 
@@ -215,6 +227,7 @@ _GROUND_PICK_RL = _hd1910_rl(MicroduckGroundPickRlCfg, "ground_pick_hd1910")
 _KICK_RIGHT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_right_hd1910")
 _KICK_LEFT_RL = _hd1910_rl(MicroduckBallKickRlCfg, "ball_kick_left_hd1910")
 _VELSTAND_RL = _hd1910_velstand_rl()
+_VELSTAND_MIRROR_RL = _hd1910_velstand_mirror_rl()
 _SITSTAND_ROBOTD_RL = _hd1910_rl(MicroduckSitStandRlCfg, "microduck_sitstand_robotd_hd1910")
 
 # (task id, env cfg factory, factory kwargs, rl cfg, robot, backlash robot)
@@ -244,6 +257,9 @@ HD1910_SKILL_TASKS = (
     # The flat VelStand with play on the two neck servos only (robot.NECK_BACKLASH_JOINTS).
     ("Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {}, _VELSTAND_RL, None,
      _AC_NECK_BL),
+    # The same with the upstream left-right mirror loss on (symmetry.SYMMETRY_CFG).
+    ("Mjlab-VelStand-Flat-NeckBacklash-Mirror-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {},
+     _VELSTAND_MIRROR_RL, None, _AC_NECK_BL),
     ("Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910", make_microduck_velstand_env_cfg, {"rough": True},
      _VELSTAND_RL, None, _AC_BL),
 )

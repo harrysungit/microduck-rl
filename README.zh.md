@@ -2,138 +2,129 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-[Microduck](https://github.com/pollen-robotics/microduck) 的训练，支持更多舵机和 GPU，建立在 Pollen Robotics 的
-[microduck_rl](https://github.com/pollen-robotics/microduck_rl) 之上。
+在 AMD GPU 上训练 [Microduck](https://github.com/pollen-robotics/microduck)。本仓库提供 ROCm 环境安装、训练任务、多阶段训练队列、ONNX 导出和仿真验证。它以 [Pollen Robotics 的训练仓](https://github.com/pollen-robotics/microduck_rl)为依赖，通过 mjlab 注册额外的飞特 HD-1910 任务，包含舵机动力学、实测质量参数和带 robotd 目标处理的任务变体。
 
-这不是 Pollen 的仓库。它是一个依赖 microduck_rl（原样不改）的包，通过 mjlab 的 `mjlab.tasks` 入口，
-在官方任务旁边注册额外的 [mjlab](https://github.com/mujocolab/mjlab) 任务。`train`、`play` 和导出的用法和上游一样。
+## 硬件与环境
 
-它加了什么：
+| 项目 | 已验证配置 |
+|---|---|
+| GPU | Strix Halo / Radeon 8060S（`gfx1151`） |
+| 系统 | Linux |
+| 主机 ROCm | 7.2，安装在 `/opt/rocm`，用于编译 Warp |
+| Python | `/usr/bin/python3` 为 3.12，且能创建 `venv` |
 
-- **飞特 HD-1910 舵机**：执行器模型（BAM 的飞特控制律，配 LuwuDynamics 的 HD-1910 M6 参数，固件 P = 5，
-  含电源压降）、质量模型（每颗舵机 21 g，按实测：每条腿 128.7 g，整机 825.2 g），以及官方任务的 HD-1910 版。
-- **ROCm**：借助 [AMD 的 Warp HIP 移植](https://github.com/AMD-Ecosystem/warp/tree/amd-integration-halo)，
-  让 mjlab 和 MuJoCo Warp 跑在 AMD GPU 上，并修掉拖慢它的几处问题：在 Radeon 8060S（gfx1151）上吞吐是
-  直接移植的 7.3 倍。见 [benchmark/](benchmark/README.md) 和 [docs/ROCM.md](docs/ROCM.md)。
-- **策略算数之前的检查**：验收门在训练前声明一个技能"能用"指什么，训练后给出结论；另有独立的 sim2sim，
-  在普通 MuJoCo 里运行，不经过训练用的世界。
+安装脚本需要 Bash、Git、`patch` 和网络连接。它固定使用面向 `gfx1151` 的 PyTorch 构建和 Warp 编译目标。其他 AMD GPU 的适配需要核对这两项，并重新运行环境自检和完整短训。[依赖版本](env/pins.toml) · [ROCm 实现与排查](docs/ROCM.md)
 
-下表技能只在仿真里通过了检查。本仓库训练的策略都没有通过实机测试或完整动作视频核验，都不是上机候选；坐站策略 2026-11-18 上机试过，坐下过猛。训练好的策略不发布。
+## 快速开始
 
-## 技能
+以下步骤在仓库根目录运行。示例使用从零训练的 HD-1910 平地行走任务，全程使用同一个任务和该次运行生成的模型。
 
-0.1.0 的仿真结果：训练世界里的验收门和普通 MuJoCo 里的 sim2sim。两者都只看最终状态，漏掉了过程：坐站策略坐下时头部触地。每个示例都有训练配方、数据和已知局限。
-
-| 技能 | 任务 | 验收（训练世界） | Sim2sim（MuJoCo C） |
-|---|---|---|---|
-| [走路并起身](examples/walk/README.md) | `Mjlab-VelStand-Flat-MicroDuck-HD1910` | ACCEPTED，1 条警告 | 通过 |
-| [起身](examples/standup/README.md) | `Mjlab-StandUp-Flat-MicroDuck-HD1910` | ACCEPTED | 通过，46/48 |
-| [坐下与站起](examples/sitstand/README.md) | `Mjlab-SitStand-Flat-MicroDuck-HD1910` | ACCEPTED，已撤回：漏检头部触地 | 通过，只看最终状态 |
-| [踢球](examples/kick/README.md) | `Mjlab-BallKick[Left]-Flat[-Backlash]-MicroDuck-HD1910` | ACCEPTED（草案契约） | 通过 |
-| [低头捡物](examples/ground_pick/README.md) | `Mjlab-GroundPick-Flat[-Backlash]-MicroDuck-HD1910` | ACCEPTED（草案契约） | 还没跑 |
-
-Roulade（前滚翻）能训练，但没通过它的契约，见[路线图](docs/ROADMAP.md)。
-
-## 任务
-
-19 个 HD-1910 任务。其中 15 个是官方任务换上 HD-1910 机器人：
-
-- `Mjlab-Velocity-{Flat,Rough}[-Backlash]-MicroDuck-HD1910`
-- `Mjlab-VelStand-Flat[-Backlash]-MicroDuck-HD1910`、`Mjlab-VelStand-Rough-Backlash-MicroDuck-HD1910`
-- `Mjlab-StandUp-Flat-MicroDuck-HD1910`、`Mjlab-SitStand-Flat-MicroDuck-HD1910`
-- `Mjlab-GroundPick-Flat[-Backlash]-MicroDuck-HD1910`
-- `Mjlab-BallKick-Flat-MicroDuck-HD1910`、`Mjlab-BallKickLeft-Flat[-Backlash]-MicroDuck-HD1910`
-- `Mjlab-Roulade-Flat-MicroDuck-HD1910`
-
-另外 4 个加上 robotd 在机器人上对目标的处理（电压缩放、低通）和 7.0–8.4 V 电池，见
-[DEPLOY.md](docs/DEPLOY.md#what-robotd-does-to-the-targets)：
-
-- `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd`、`Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd`：
-  Pollen 坐站配方的两段；第一段没有第二段的坐姿后仰加固，与第二段共用 experiment
-- `Mjlab-Velocity-Flat-MicroDuck-HD1910-Robotd`：走路
-- `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`：前滚翻
-
-带齿隙的版本用稠密雅可比：34 个自由度时 MuJoCo Warp 会选稀疏路径，在这里更慢。VelStand 的行为克隆
-从本地 HD-1910 检查点取老师（`HD1910_STAND_EXPERT`、`HD1910_WALK_ANCHOR`）。
-
-## 安装（ROCm，gfx1151）
-
-需要 Linux、`/opt/rocm` 下的 ROCm 7.2（Warp 用它编译）和 Python 3.12。
+### 1. 安装和自检
 
 ```bash
 git clone https://github.com/harrysungit/microduck-rl.git
 cd microduck-rl
-bash env/setup.sh          # .venv/、.deps/、.cache/ 都在仓库内
+bash env/setup.sh
 source env/activate.sh
-python env/check_env.py    # 设备、一个 Warp kernel、ROCm 补丁、任务
 ```
 
-要把环境放在仓库外（多个 worktree 共用一套环境），在运行 `env/setup.sh` 和 `env/activate.sh` 之前
-都先 export `MICRODUCK_RL_VENV`、`MICRODUCK_RL_DEPS`、`MICRODUCK_RL_CACHE`。
+安装脚本最后会运行 `env/check_env.py`。看到 PyTorch GPU、Warp HIP 设备与 kernel、ROCm 补丁和任务注册检查均为 `ok` 后再继续。以后打开新终端，运行 `source env/activate.sh`，可用 `python env/check_env.py` 单独复查。PyTorch 和 Warp 仍用 `cuda:0` 表示第一块可见的 AMD GPU。
 
-`env/pins.toml` 固定所有来源：Pollen 的 microduck_rl、AMD 的 Warp 分支、gfx1151 的 torch 夜间版，以及
-microduck_rl `uv.lock` 里的 Python 包。`env/activate.sh` 把所有缓存放在 `.cache/` 下，并打开 HIP graph 捕获和
-PyTorch TunableOp。
+默认环境、依赖和缓存放在仓库内的 `.venv/`、`.deps/`、`.cache/`。如需放到其他位置，在安装和激活前设置 `MICRODUCK_RL_VENV`、`MICRODUCK_RL_DEPS`、`MICRODUCK_RL_CACHE`。
 
-其他 GPU：ROCm 补丁在 CUDA 和 CPU 设备上不起作用。在可用的 microduck_rl 环境里装上本包
-（`pip install --no-deps -e .`）应该就够了，但没有测过。
-
-## 训练
+### 2. 短训、导出和验收
 
 ```bash
-source env/activate.sh
-python scripts/check_upstream.py    # 固定版本之后官方有什么变化；先看再训练
-train Mjlab-Velocity-Flat-MicroDuck-HD1910 --env.scene.num-envs 4096 --env.sim.njmax 160 \
+python scripts/queue_runner.py \
+    --queue queues/hd1910_skills.json --only W0 --dry-run
+```
+
+`--dry-run` 会实际使用 GPU。它将 `W0` 缩到 64 个并行环境、最多 6 次迭代，每 2 次保存一个 checkpoint，然后导出 ONNX 并运行缩小规模的行走验收。
+
+终端会打印本次 `state.json` 的路径。查看其中的 `stages.W0.final_checkpoint` 和 `stages.W0.res`，分别对应 checkpoint 和导出目录。导出目录里应有 `policy.onnx`、`summary.json` 和 `acceptance.json`。如果有文件缺失，查看 `state.json` 同目录下的 `queue.log` 和 `W0_*.log`。
+
+`acceptance.json` 的 `verdict` 是策略判定。脚本成功写出报告时可以返回 0，即使判定为 `FAILED`。短训用来确认训练、导出和评估能运行，策略质量以正式训练的验收结果为准。
+
+### 3. 用独立 MuJoCo 仿真跑同一份 ONNX
+
+把 `RESULT_DIR` 设为上一步 `stages.W0.res` 的实际值。这里先在 CPU 上跑一个行走场景 `L3`。
+
+```bash
+RESULT_DIR='替换为本次 W0 的导出目录'
+python scripts/sim2sim_assets.py --out-dir "$RESULT_DIR/sim2sim-assets"
+python scripts/sim2sim.py --task walk --levels L3 \
+    --onnx "$RESULT_DIR/policy.onnx" \
+    --assets "$RESULT_DIR/sim2sim-assets" \
+    --out-dir "$RESULT_DIR/sim2sim"
+```
+
+在 `sim2sim/README.md` 和 `sim2sim/metrics.json` 查看结果，确认报告中的 ONNX 哈希与 `summary.json` 一致。正式评估可按任务选择场景。测试起身策略时，使用 `--task walk --levels up-side up-front up-back`。
+
+## 正式训练
+
+### 单任务训练和导出
+
+下面是与短训相同的行走任务的完整训练规模。先在自己的机器上跑短训，再按可用内存和时间设置并行环境数与迭代数。
+
+```bash
+TASK=Mjlab-Velocity-Flat-MicroDuck-HD1910
+train "$TASK" --env.scene.num-envs 4096 --env.sim.njmax 160 \
     --agent.max-iterations 10000 --agent.logger tensorboard
 ```
 
-`scripts/check_upstream.py` 只报告：把 Pollen microduck_rl 的 develop 分支和已发布的策略与固定版本比较，写出 `logs/upstream-review/upstream.md`，不更新已安装的依赖，也不下载权重。`train` 不会自己运行它。
+训练日志和 `model_*.pt` 在 `logs/rsl_rl/velocity_hd1910/<本次运行>/`。用 `tensorboard --logdir logs/rsl_rl` 查看训练曲线。`njmax` 是每个仿真环境的约束行预算。其他任务应使用各自的预算，超限时训练会报 `ConstraintBudgetExceeded`。
 
-`--env.sim.njmax` 很重要：mjlab 默认每个 world 1500 个约束行，约是走路实际用量的 30 倍，降低预算会快很多。
-预算有保护：某个 world 要超出时，训练以 `ConstraintBudgetExceeded` 停下，而不是悄悄丢掉约束行。
-
-五个技能从零开始、无人值守地训完（gfx1151 上约 31 小时）：
+将 `RUN_DIR` 设为该次训练目录，`CHECKPOINT` 设为要验收的 `.pt` 路径。`summarize_run.py` 调用上游导出器，将观测归一化写入 ONNX，并记录模型哈希、环境版本和训练曲线。
 
 ```bash
-nohup setsid python scripts/queue_runner.py --queue queues/hd1910_skills.json > /dev/null 2>&1 < /dev/null &
+RUN_DIR='替换为本次训练目录'
+CHECKPOINT='替换为选定 checkpoint 的路径'
+RESULT_DIR="$RUN_DIR/eval"
+
+python scripts/summarize_run.py "$TASK" "$RUN_DIR" \
+    --checkpoint "$CHECKPOINT" --out-dir "$RESULT_DIR"
+
+python scripts/acceptance.py --task "$TASK" --spec velocity \
+    --checkpoint "$CHECKPOINT" --onnx "$RESULT_DIR/policy.onnx" \
+    --out-dir "$RESULT_DIR"
 ```
 
-队列给每个阶段设时间上限和卡死检测，收敛即停，串起热启动和续训，然后评估、录视频、跑验收门。
+随后用快速开始里的 CPU 仿真命令评估这份 ONNX。行走验收在训练环境中使用固定的速度指令，独立仿真使用普通 MuJoCo 和单独的舵机环。部署接口见 [ONNX 与 robotd 接口](docs/DEPLOY.md)。
 
-## 检查一个策略
+### 热启动、续训和队列
 
-```bash
-# 验收：在导出的 ONNX 上跑技能的契约，干净世界和训练世界各一次
-python scripts/acceptance.py --task Mjlab-StandUp-Flat-MicroDuck-HD1910 --onnx policy.onnx \
-    --checkpoint model_5000.pt --spec getup --out-dir logs/results/standup_acceptance
+- 手动续训时，保留原任务和实验名，在 `train` 命令中加 `--agent.resume True --agent.load-run <原运行目录名> --agent.load-checkpoint <模型文件名>`。需要用另一阶段的权重开始新的训练课程时，可在队列中用 `init.mode=warm`。同阶段接着跑用 `init.mode=resume`。
+- [五技能队列](queues/hd1910_skills.json)保留了 0.1.0 的批量训练配方。运行前检查 `deadline` 和各阶段的 `hours`。`--only` 可选阶段，`--state` 可接续中断的队列。日志和状态在 `logs/queue/`，正式队列的评估产物默认在 `logs/results/`。
+- 队列的 `Q4b` 仍跑旧的 `posture` 验收。正式评估坐站策略时，另外运行下节的坐站门控。`check_upstream.py` 可按需比较当前上游与固定版本，报告写入 `logs/upstream-review/`。
 
-# Sim2sim：同一个 ONNX 在普通 MuJoCo（CPU）里跑，用它自己的舵机环
-python scripts/sim2sim_assets.py --out-dir logs/sim2sim/assets
-python scripts/sim2sim.py --onnx policy.onnx --assets logs/sim2sim/assets --out-dir logs/results/walk_sim2sim
-```
+## 按技能选择验证方式
 
-结论是 ACCEPTED、FAILED 或 UNVERIFIED。UNVERIFIED 表示没有失败项，但有东西没检查到，不算通过。
-契约见 [scripts/acceptance_core.py](scripts/acceptance_core.py)。验收结论不是最终核验：策略要通过完整动作视频的人工核验才算数。
-
-部署时用 Pollen 的 `scripts/export.py` 导出，它把观测归一化写进 ONNX。接口以及在 HD-1910 机器人上的不同之处见
-[docs/DEPLOY.md](docs/DEPLOY.md)。
-
-## 目录
-
-| 路径 | 内容 |
+| 技能 | 验证入口 |
 |---|---|
-| `src/microduck_rl/tasks/` | 任务注册，以及它应用的运行时补丁 |
-| `src/microduck_rl/actuators/hd1910/` | HD-1910 执行器、质量模型、机器人配置、BAM 参数 |
-| `src/microduck_rl/patches/` | `rocm.py`、`perf.py`、`fixed_std.py`：对 mjlab、Warp 分配器用法和 rsl_rl 的运行时补丁 |
-| `env/` | 固定的来源、安装、激活、环境检查、MuJoCo Warp 的两处修补 |
-| `scripts/` | 评估、验收、sim2sim、训练队列、吞吐和性能分析 |
-| `queues/` | `scripts/queue_runner.py` 的训练队列 |
-| `examples/` | 每个技能一个目录：配方、数据、局限 |
-| `benchmark/` | gfx1151 上的吞吐 |
-| `docs/` | 部署接口、路线图、ROCm 说明 |
-| `tests/` | CPU 测试：`python -m pytest tests` |
+| 行走与起身 | `acceptance.py` 的 `velocity`、`getup` 判据按任务选用，再跑 `sim2sim.py` 对应场景。测试起身时查看侧倒、前倒、后倒三个场景的结果。 |
+| 坐站 | 用 `sim2sim_assets.py` 生成场景，运行 `sitstand_gate.py --onnx <坐站模型> --assets <场景目录> --out-dir <结果目录> --videos`。保持段的头部接触按门控判定，过渡段冲击写进报告，结合完整视频复核。 |
+| 前滚翻 | 先用 `acceptance.py` 的 `roulade` 判据检查翻过和站稳，再用 `robotd_flow.py` 验证接回步态。 |
 
-## 许可
+坐站和前滚翻都可用 [`robotd_flow.py`](scripts/robotd_flow.py) 仿真动作与步态的交接。传入技能训练使用的 `--task`、技能模型 `--onnx`、配套步态 `--gait-onnx` 和 `--out-dir`，加 `--video` 录制完整流程。报告在 `robotd_flow.json` 和同目录 `README.md`。
 
-Apache-2.0，见 [LICENSE](LICENSE) 和 [NOTICE.md](NOTICE.md)。本仓库不含 3D 模型文件：机器人的网格随 Pollen 的
-microduck_rl 提供，适用那里写明的许可。
+## 训练任务与案例
+
+| 训练目标 | 任务或配方 |
+|---|---|
+| 从零训练平地行走 | `Mjlab-Velocity-Flat-MicroDuck-HD1910`，由快速开始的 `W0` 起步 |
+| 单独训练起身 | `Mjlab-StandUp-Flat-MicroDuck-HD1910`，见[起身配方](examples/standup/README.md) |
+| 行走兼起身 | `Mjlab-VelStand-Flat-MicroDuck-HD1910`。使用本地 HD-1910 教师 checkpoint，通过 `HD1910_STAND_EXPERT` 和 `HD1910_WALK_ANCHOR` 指定。0.1.0 队列的 `Q2` 从前置阶段取这两份权重。 |
+| 坐站两阶段 | `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd` → `Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd` |
+| 前滚翻 | `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`，评估时记录交接所用的步态模型 |
+
+开发过程中训练过行走与起身 `m2750`、坐站 `S2-50 m1750` 和前滚翻 `m9999`。`m2750` 的镜像训练使用独立实验提交，直行有右偏。`S2-50 m1750` 通过实机坐站验收。`m9999` 用一款步态曾翻过并站稳，搭配 `m2750` 的后续测试未翻过。上述结果对应各自的模型版本和测试组合，快速开始可从零生成自己的训练产物。
+
+其他任务见[任务注册表](src/microduck_rl/tasks/__init__.py)。[`examples/`](examples/) 保留行走、起身、坐站、捡物和踢球的 0.1.0 配方、仿真数据及已知限制。
+
+## ROCm 性能
+
+在 Radeon 8060S 上，XL330 平地速度任务使用 4,096 个并行环境时，完整训练循环的吞吐从直接 HIP 移植的 5,126 提升到 37,286 环境步/秒，约 7.3 倍。[测量数据与 HD-1910 吞吐](benchmark/README.md) · [优化原理](docs/ROCM.md)
+
+## 许可与致谢
+
+本仓库代码采用 Apache-2.0。Microduck 和基础训练任务由 Pollen Robotics 提供，机体网格随其训练依赖提供，适用上游声明的许可。[LICENSE](LICENSE) · [第三方来源和许可](NOTICE.md)

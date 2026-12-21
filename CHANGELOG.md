@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910`: the flat VelStand
+  with ±1° gear play on `neck_pitch` and `head_pitch` only, the servos that
+  carry the head; every other servo is modelled without play. Same rewards,
+  events, curricula, experiment and teachers as the flat VelStand.
 - Withdrawn: the sit-stand acceptance of 0.1.0. The gate scored end states
   only; the policy's head hit the ground on the way down in simulation, and
   it sat down too hard on a robot.

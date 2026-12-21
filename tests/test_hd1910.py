@@ -341,3 +341,108 @@ def test_every_hd1910_robot_has_the_build_mass(name):
     assert 1e3 * model.body_mass.sum() == pytest.approx(825.2, abs=0.1)
     (actuator,) = cfg.articulation.actuators
     assert type(actuator) is (Hd1910BacklashActuatorCfg if "BACKLASH" in name else Hd1910ActuatorCfg)
+
+
+NECK_BACKLASH = "Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910"
+NECK_HINGES = {"passive_neck_pitch_backlash", "passive_head_pitch_backlash"}
+
+
+def _hinges(model):
+    return {model.joint(i).name for i in range(model.njnt)
+            if model.joint(i).name.startswith("passive_") and model.joint(i).name.endswith("_backlash")}
+
+
+def test_neck_backlash_robot_has_play_on_the_neck_servos_only():
+    model = hd1910_robot.get_allcollisions_neck_backlash_hd1910_spec().compile()
+    full = hd1910_robot.get_allcollisions_backlash_hd1910_spec().compile()
+    plain = hd1910_robot.get_allcollisions_hd1910_spec().compile()
+    assert hd1910_robot.NECK_BACKLASH_JOINTS == ("neck_pitch", "head_pitch")
+    assert _hinges(model) == NECK_HINGES and len(_hinges(full)) == 14
+    assert model.nv == plain.nv + 2 == full.nv - 12
+    for hinge in NECK_HINGES:  # the full backlash model's hinge: ±1°, its damping, armature and stiff limit
+        m, f = model.joint(hinge), full.joint(hinge)
+        np.testing.assert_array_equal(m.range, f.range)
+        assert m.range[1] == pytest.approx(np.deg2rad(1.0)) and m.range[0] == pytest.approx(-np.deg2rad(1.0))
+        for field in ("solref", "solimp"):
+            np.testing.assert_array_equal(getattr(m, field), getattr(f, field))
+        for arr in ("dof_damping", "dof_armature", "dof_frictionloss"):
+            assert getattr(model, arr)[m.dofadr[0]] == getattr(full, arr)[f.dofadr[0]]
+    # Everything else is the plain all-collisions HD-1910 model: bodies, masses, geoms and the servo joints.
+    np.testing.assert_array_equal(model.body_mass, plain.body_mass)
+    np.testing.assert_array_equal(model.body_inertia, plain.body_inertia)
+    np.testing.assert_array_equal(model.geom_size, plain.geom_size)
+    for i in range(plain.njnt):
+        p = plain.joint(i)
+        m = model.joint(p.name)
+        np.testing.assert_array_equal(m.range, p.range)
+        for arr in ("dof_damping", "dof_armature", "dof_frictionloss"):
+            np.testing.assert_array_equal(getattr(model, arr)[m.dofadr[0]], getattr(plain, arr)[p.dofadr[0]])
+
+
+def test_keep_backlash_on_fails_before_deleting_on_a_missing_hinge():
+    with pytest.raises(KeyError, match="passive_neck_pitch_backlash"):
+        hd1910_robot.keep_backlash_on(get_allcollisions_spec(), hd1910_robot.NECK_BACKLASH_JOINTS)
+    spec = get_allcollisions_backlash_spec()
+    with pytest.raises(KeyError, match="passive_tail_backlash"):
+        hd1910_robot.keep_backlash_on(spec, ("neck_pitch", "tail"))
+    assert len(_hinges(spec.compile())) == 14
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_neck_backlash_velstand_is_the_flat_velstand_with_neck_play(play):
+    from mjlab_microduck.tasks import mdp as microduck_mdp
+
+    cfg = load_env_cfg(NECK_BACKLASH, play=play)
+    flat = load_env_cfg("Mjlab-VelStand-Flat-MicroDuck-HD1910", play=play)
+    robot = cfg.scene.entities["robot"]  # load_env_cfg hands out copies
+    assert robot.spec_fn is hd1910_robot.get_allcollisions_neck_backlash_hd1910_spec
+    assert _masked(robot) == _masked(hd1910_robot.MICRODUCK_ALLCOLLISIONS_NECK_BACKLASH_HD1910_ROBOT_CFG)
+    assert cfg.sim.mujoco.jacobian == "dense"
+    for part in ("events", "curriculum", "commands", "terminations", "actions"):
+        assert _masked(getattr(cfg, part)) == _masked(getattr(flat, part)), part
+    assert list(cfg.rewards) == list(flat.rewards)
+    for name in cfg.rewards:  # the two the backlash variant scopes to the servo joints differ in that only
+        if name not in ("dof_pos_limits", "pose"):
+            assert _masked(cfg.rewards[name]) == _masked(flat.rewards[name]), name
+    for group in ("actor", "critic"):
+        terms, flat_terms = cfg.observations[group].terms, flat.observations[group].terms
+        assert list(terms) == list(flat_terms)
+        assert terms["joint_pos"].func is microduck_mdp.joint_pos_rel_backlash
+        assert terms["joint_vel"].func is microduck_mdp.joint_vel_rel_backlash
+        for name in terms:
+            if name not in ("joint_pos", "joint_vel"):
+                assert _masked(terms[name]) == _masked(flat_terms[name]), (group, name)
+    # Same experiment and teachers as the flat VelStand: a warm start or resume finds the same runs.
+    assert _masked(load_rl_cfg(NECK_BACKLASH)) == _masked(load_rl_cfg("Mjlab-VelStand-Flat-MicroDuck-HD1910"))
+
+
+NECK_BACKLASH_MIRROR = "Mjlab-VelStand-Flat-NeckBacklash-Mirror-MicroDuck-HD1910"
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_neck_backlash_mirror_velstand_is_the_neck_backlash_one_with_the_mirror_loss(play):
+    from mjlab_microduck.tasks.symmetry import SYMMETRY_CFG
+
+    assert _masked(load_env_cfg(NECK_BACKLASH_MIRROR, play=play)) == _masked(load_env_cfg(NECK_BACKLASH, play=play))
+    rl, base = load_rl_cfg(NECK_BACKLASH_MIRROR), load_rl_cfg(NECK_BACKLASH)
+    assert base.algorithm.symmetry_cfg is None
+    assert rl.algorithm.symmetry_cfg == SYMMETRY_CFG
+    assert rl.algorithm.symmetry_cfg["use_mirror_loss"] and not rl.algorithm.symmetry_cfg["use_data_augmentation"]
+    assert rl.algorithm.symmetry_cfg["mirror_loss_coeff"] == 0.5
+    # Same experiment and teachers: a warm start and the anchor find the same runs.
+    assert _masked(replace(rl, algorithm=replace(rl.algorithm, symmetry_cfg=None))) == _masked(base)
+
+
+def test_upstream_mirror_maps_the_observation_and_the_actions_back_onto_themselves():
+    import torch
+    from tensordict import TensorDict
+    from mjlab_microduck.tasks.symmetry import microduck_vel_symmetry
+
+    g = torch.Generator().manual_seed(0)
+    actor, critic, act = (torch.randn(16, n, generator=g) for n in (61, 7, 14))
+    once, act_once = microduck_vel_symmetry(None, TensorDict({"actor": actor, "critic": critic}, batch_size=[16]), act)
+    assert torch.equal(once["actor"][:16], actor) and torch.equal(act_once[:16], act)
+    assert not torch.equal(once["actor"][16:], actor) and not torch.equal(act_once[16:], act)
+    twice, act_twice = microduck_vel_symmetry(
+        None, TensorDict({"actor": once["actor"][16:], "critic": critic}, batch_size=[16]), act_once[16:])
+    assert torch.equal(twice["actor"][16:], actor) and torch.equal(act_twice[16:], act)

@@ -2,7 +2,9 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-在 AMD GPU 上训练 [Microduck](https://github.com/pollen-robotics/microduck)。本仓库提供 ROCm 环境安装、训练任务、多阶段训练队列、ONNX 导出和仿真验证。它以 [Pollen Robotics 的训练仓](https://github.com/pollen-robotics/microduck_rl)为依赖，通过 mjlab 注册额外的飞特 HD-1910 任务，包含舵机动力学、实测质量参数和带 robotd 目标处理的任务变体。
+在 AMD GPU 上用 ROCm 训练 [Microduck](https://github.com/pollen-robotics/microduck)，并为使用飞特 HD-1910 舵机的机器人提供额外训练任务。
+
+`microduck-rl` 是独立的扩展包。它把 Pollen Robotics 的官方 [`microduck_rl`](https://github.com/pollen-robotics/microduck_rl) 作为固定版本的依赖，保留上游源码，通过 [mjlab](https://github.com/mujocolab/mjlab) 的 `mjlab.tasks` 入口在官方任务旁注册 HD-1910 任务。`train`、`play` 和导出沿用上游命令。本仓库另提供 ROCm 环境安装、训练队列，以及在训练仿真器和普通 MuJoCo 中评估策略的工具。
 
 ## 硬件与环境
 
@@ -17,7 +19,7 @@
 
 ## 快速开始
 
-以下步骤在仓库根目录运行。示例使用从零训练的 HD-1910 平地行走任务，全程使用同一个任务和该次运行生成的模型。
+克隆并进入仓库后，其余命令在仓库根目录运行。示例使用从零训练的 HD-1910 平地行走任务，全程使用同一个任务和该次运行生成的模型。
 
 ### 1. 安装和自检
 
@@ -114,10 +116,11 @@ python scripts/acceptance.py --task "$TASK" --spec velocity \
 | 从零训练平地行走 | `Mjlab-Velocity-Flat-MicroDuck-HD1910`，由快速开始的 `W0` 起步 |
 | 单独训练起身 | `Mjlab-StandUp-Flat-MicroDuck-HD1910`，见[起身配方](examples/standup/README.md) |
 | 行走兼起身 | `Mjlab-VelStand-Flat-MicroDuck-HD1910`。使用本地 HD-1910 教师 checkpoint，通过 `HD1910_STAND_EXPERT` 和 `HD1910_WALK_ANCHOR` 指定。0.1.0 队列的 `Q2` 从前置阶段取这两份权重。 |
+| 带颈部齿隙的行走与起身 | `Mjlab-VelStand-Flat-NeckBacklash-MicroDuck-HD1910` 给 `neck_pitch` 和 `head_pitch` 建模齿隙。`Mjlab-VelStand-Flat-NeckBacklash-Mirror-MicroDuck-HD1910` 另启用 Pollen 的左右镜像损失。 |
 | 坐站两阶段 | `Mjlab-SitStand-Stage1-Flat-MicroDuck-HD1910-Robotd` → `Mjlab-SitStand-Flat-MicroDuck-HD1910-Robotd` |
 | 前滚翻 | `Mjlab-Roulade-Flat-MicroDuck-HD1910-Robotd`，评估时记录交接所用的步态模型 |
 
-开发过程中训练过行走与起身 `m2750`、坐站 `S2-50 m1750` 和前滚翻 `m9999`。`m2750` 的镜像训练使用独立实验提交，直行有右偏。`S2-50 m1750` 通过实机坐站验收。`m9999` 用一款步态曾翻过并站稳，搭配 `m2750` 的后续测试未翻过。上述结果对应各自的模型版本和测试组合，快速开始可从零生成自己的训练产物。
+开发过程中训练过行走与起身 `m2750`、坐站 `S2-50 m1750` 和前滚翻 `m9999`。`m2750` 使用镜像训练，直行有右偏。`S2-50 m1750` 通过实机坐站验收。`m9999` 搭配 `m3999` 步态曾翻过并站稳，搭配 `m2750` 的后续测试未翻过。上述结果对应各自的模型版本和测试组合，快速开始可从零生成自己的训练产物。
 
 其他任务见[任务注册表](src/microduck_rl/tasks/__init__.py)。[`examples/`](examples/) 保留行走、起身、坐站、捡物和踢球的 0.1.0 配方、仿真数据及已知限制。
 
